@@ -51,6 +51,9 @@ export class LevelManager {
     this.checkpoints = [];
     this.decorations = [];
     this.portal = null;
+    this.bossState = null;
+    this.bossHudEl = null;
+    this._toastTimer = null;
 
     this.collectedGems = 0;
     this.totalGems = 0;
@@ -1272,6 +1275,7 @@ export class LevelManager {
       });
     }
 
+
     // 4. Gemme Collezionabili
     if (gems.length > 0) {
       const gemGeo = new THREE.OctahedronGeometry(0.42, 0);
@@ -1405,6 +1409,11 @@ export class LevelManager {
         vortex,
         pos: new THREE.Vector3(px, py + 1.5, pz)
       };
+    }
+
+    // 6b. Arena Boss di Fine Mondo
+    if (cfg.boss) {
+      this._setupBoss(cfg.boss, stoneMat, trimMat);
     }
 
     // 7. Scenografia procedurale
@@ -2202,6 +2211,11 @@ export class LevelManager {
       }
     }
 
+    // 3k. Aggiornamento Boss di Fine Mondo
+    if (this.bossState) {
+      this._updateBoss(dt, particles, player, audio);
+    }
+
     // 3j. Campane dell'Alba (Risonanza Armonica)
     for (let i = 0; i < this.dawnBells.length; i++) {
       const db = this.dawnBells[i];
@@ -2283,6 +2297,10 @@ export class LevelManager {
           st.edgeMat.opacity = 0.35;
         }
       }
+    }
+    // 3k. Aggiornamento Boss di Fine Mondo
+    if (this.bossState) {
+      this._updateBoss(dt, particles, player, audio);
     }
 
     // 4. Gemme
@@ -2404,6 +2422,36 @@ export class LevelManager {
       }
     }
 
+    // Controllo Fasci Rotanti del Boss
+    if (this.bossState && !this.bossState.defeated) {
+      const b = this.bossState;
+      for (let i = 0; i < b.beams.length; i++) {
+        const beam = b.beams[i];
+        if (!beam.active) continue;
+        if (Math.abs(py - beam.y) > playerHeight * 0.52 + 0.28) continue;
+
+        const dirX = Math.sin(beam.angle);
+        const dirZ = Math.cos(beam.angle);
+        const ax = b.pos.x;
+        const az = b.pos.z;
+        const bx = ax + dirX * beam.length;
+        const bz = az + dirZ * beam.length;
+
+        const abx = bx - ax;
+        const abz = bz - az;
+        const abLenSq = abx * abx + abz * abz;
+        const t = abLenSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / abLenSq)) : 0;
+
+        const cx = ax + abx * t;
+        const cz = az + abz * t;
+        const distSq = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+        const hitDist = 0.28 + playerRadius * 0.85;
+        if (distSq < hitDist * hitDist) {
+          return true;
+        }
+      }
+    }
+
     return false;
   }
 
@@ -2439,11 +2487,797 @@ export class LevelManager {
       }
     }
 
+    if (this.bossState) {
+      this._checkBossInteractions(player, particles, audio, callbacks);
+    }
+
     if (this.portal && pCenter.distanceTo(this.portal.pos) < 1.95) {
       audio.playPortal();
       particles.spawnRing(this.portal.pos, 0xffca4b, 0.6, 4.5, 0.55);
       particles.spawnBurst(this.portal.pos, 0x38e8ff, 24, 8, 0.6, 4);
       callbacks.onLevelComplete();
+    }
+  }
+
+  // ===========================================================================
+  // SISTEMA BOSS DI FINE MONDO
+  // ===========================================================================
+
+  _ensureBossHud() {
+    if (this.bossHudEl) return this.bossHudEl;
+    let el = document.getElementById('boss-hud');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'boss-hud';
+      el.innerHTML = `
+        <div class="boss-hud-header">
+          <span class="boss-hud-title" id="boss-hud-name">Guardiano</span>
+          <span class="boss-hud-phase" id="boss-hud-phase">Fase 1 / 3</span>
+        </div>
+        <div class="boss-hp-track">
+          <div class="boss-hp-fill" id="boss-hp-fill"></div>
+        </div>
+        <div class="boss-hud-status" id="boss-hud-status">Evita gli attacchi del Guardiano!</div>
+      `;
+      const hudParent = document.getElementById('hud') || document.body;
+      hudParent.appendChild(el);
+    }
+    this.bossHudEl = el;
+    return el;
+  }
+
+  _updateBossHud() {
+    if (!this.bossState) return;
+    const hud = this._ensureBossHud();
+    hud.classList.add('active');
+
+    const b = this.bossState;
+    const nameEl = document.getElementById('boss-hud-name');
+    const phaseEl = document.getElementById('boss-hud-phase');
+    const fillEl = document.getElementById('boss-hp-fill');
+    const statusEl = document.getElementById('boss-hud-status');
+
+    if (nameEl) nameEl.textContent = b.name;
+    if (phaseEl) {
+      phaseEl.textContent = b.defeated
+        ? 'GUARDIANO SCONFITTO'
+        : `FASE ${b.phase} / ${b.maxHp}`;
+    }
+    if (fillEl) {
+      const pct = Math.max(0, (b.hp / b.maxHp) * 100);
+      fillEl.style.width = `${pct}%`;
+    }
+    if (statusEl) {
+      if (b.defeated) {
+        statusEl.textContent = 'Nucleo distrutto! Portale in apertura...';
+        statusEl.classList.add('vulnerable');
+      } else if (b.activeParkour) {
+        const secs = Math.ceil(b.parkourTimer);
+        statusEl.textContent = `NUCLEO ESPOSTO! Scala il percorso e colpisci la testa (${secs}s)`;
+        statusEl.classList.add('vulnerable');
+      } else {
+        statusEl.textContent = 'Corazza attiva — Sopravvivi agli attacchi!';
+        statusEl.classList.remove('vulnerable');
+      }
+    }
+  }
+
+  _showBossToast(msg) {
+    const toast = document.getElementById('toast');
+    if (!toast) return;
+    toast.textContent = msg;
+    toast.classList.add('show');
+    if (this._toastTimer) clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => {
+      toast.classList.remove('show');
+    }, 2400);
+  }
+
+  _setupBoss(cfg, stoneMat, trimMat) {
+    const [bx, by, bz] = cfg.pos ?? [0, -1.2, -12];
+    const [hx, hy, hz] = cfg.headOffset ?? [0, 9.8, 0];
+
+    const root = new THREE.Group();
+    root.position.set(bx, by, bz);
+
+    // Piedistallo monumentale
+    const pedestal = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.8, 4.6, 2.4, 12),
+      stoneMat
+    );
+    pedestal.position.y = 1.2;
+    pedestal.receiveShadow = true;
+    pedestal.castShadow = true;
+    root.add(pedestal);
+
+    const pedRing = new THREE.Mesh(
+      new THREE.TorusGeometry(4.1, 0.18, 10, 32),
+      trimMat
+    );
+    pedRing.rotation.x = Math.PI / 2;
+    pedRing.position.y = 2.35;
+    root.add(pedRing);
+
+    // Corpo del Colosso
+    const bodyGroup = new THREE.Group();
+    bodyGroup.position.y = 2.5;
+    root.add(bodyGroup);
+
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xffd166,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.45,
+      metalness: 0.78,
+      roughness: 0.22
+    });
+    const eyeMat = new THREE.MeshStandardMaterial({
+      color: 0xff3b5c,
+      emissive: 0xff1f4b,
+      emissiveIntensity: 2.0
+    });
+
+    // Torso monolitico
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.6, 3.4), stoneMat);
+    torso.position.y = 2.6;
+    torso.castShadow = true;
+    bodyGroup.add(torso);
+
+    const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.8, 3.75), trimMat);
+    chestPlate.position.y = 2.7;
+    bodyGroup.add(chestPlate);
+
+    const chestOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), eyeMat);
+    chestOrb.position.set(0, 2.7, 1.9);
+    bodyGroup.add(chestOrb);
+
+    // Spallacci fluttuanti
+    const shoulderL = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.2, 2.2), goldMat);
+    shoulderL.position.set(-3.3, 4.1, 0);
+    shoulderL.castShadow = true;
+    bodyGroup.add(shoulderL);
+
+    const shoulderR = shoulderL.clone();
+    shoulderR.position.x = 3.3;
+    bodyGroup.add(shoulderR);
+
+    // Testa & Corona
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 5.9, 0);
+    bodyGroup.add(headGroup);
+
+    const helm = new THREE.Mesh(new THREE.BoxGeometry(2.7, 2.2, 2.5), stoneMat);
+    helm.castShadow = true;
+    headGroup.add(helm);
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.42, 0.25), eyeMat);
+    visor.position.set(0, 0.1, 1.24);
+    headGroup.add(visor);
+
+    // NUCLEO CRANICO (Punto debole sulla testa)
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      emissive: 0x1e293b,
+      emissiveIntensity: 0.6,
+      roughness: 0.15,
+      metalness: 0.3
+    });
+    const headCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 1), coreMat);
+    headCore.position.set(0, 1.65, 0);
+    headGroup.add(headCore);
+
+    const crownRingA = new THREE.Mesh(
+      new THREE.TorusGeometry(1.38, 0.09, 8, 28),
+      goldMat
+    );
+    crownRingA.position.set(0, 1.65, 0);
+    headGroup.add(crownRingA);
+
+    const crownRingB = new THREE.Mesh(
+      new THREE.TorusGeometry(1.65, 0.07, 8, 28),
+      trimMat
+    );
+    crownRingB.position.set(0, 1.65, 0);
+    crownRingB.rotation.x = Math.PI / 2;
+    headGroup.add(crownRingB);
+
+    const targetBeacon = new THREE.Mesh(
+      new THREE.ConeGeometry(0.55, 1.1, 4),
+      new THREE.MeshBasicMaterial({ color: 0x38e8ff, transparent: true, opacity: 0.85 })
+    );
+    targetBeacon.rotation.x = Math.PI;
+    targetBeacon.position.set(0, 3.35, 0);
+    targetBeacon.visible = false;
+    headGroup.add(targetBeacon);
+
+    this.group.add(root);
+
+    // Fasci Rotanti del Boss (2 slot, attivati in base alla fase)
+    const beamLen = cfg.beamLength ?? 16.5;
+    const beamY = cfg.beamY ?? 1.65;
+    const beams = [];
+    const bossBeamMat = new THREE.MeshStandardMaterial({
+      color: 0xff4e6a,
+      emissive: 0xff1f4b,
+      emissiveIntensity: 2.0,
+      roughness: 0.2
+    });
+
+    for (let i = 0; i < 2; i++) {
+      const pivot = new THREE.Group();
+      pivot.position.set(bx, beamY, bz);
+
+      const rayGeo = new THREE.CylinderGeometry(0.2, 0.24, beamLen, 10);
+      rayGeo.rotateX(Math.PI / 2);
+      rayGeo.translate(0, 0, beamLen * 0.5);
+      const rayMesh = new THREE.Mesh(rayGeo, bossBeamMat);
+      pivot.add(rayMesh);
+
+      pivot.visible = false;
+      this.group.add(pivot);
+
+      beams.push({
+        pivot,
+        angle: i * Math.PI,
+        y: beamY,
+        length: beamLen,
+        active: false
+      });
+    }
+
+    this.bossState = {
+      name: cfg.name ?? 'Guardiano del Mondo',
+      maxHp: cfg.maxHp ?? 3,
+      hp: cfg.maxHp ?? 3,
+      phase: 1,
+      defeated: false,
+      defeatTimer: 0,
+      pos: new THREE.Vector3(bx, by, bz),
+      headWorldPos: new THREE.Vector3(bx + hx, by + hy, bz + hz),
+      headHitRadius: cfg.headHitRadius ?? 2.35,
+      root,
+      bodyGroup,
+      headGroup,
+      shoulderL,
+      shoulderR,
+      headCore,
+      coreMat,
+      crownRingA,
+      crownRingB,
+      targetBeacon,
+      beams,
+      beamDir: 1,
+      beamReverseTimer: 0,
+      attackCycleDuration: cfg.attackCycleDuration ?? 5.5,
+      parkourDuration: cfg.parkourDuration ?? 15.0,
+      stateTimer: 2.8, // Primo mini-parkour arriva poco dopo l'inizio
+      columnTimer: 1.6,
+      hurtAnim: 0,
+      hitCooldown: 0,
+      parkours: cfg.parkours ?? [],
+      parkourIndex: 0,
+      activeParkour: null
+    };
+
+    this._updateBossHud();
+  }
+
+  _spawnBossParkour(particles, audio) {
+    const b = this.bossState;
+    if (!b || b.parkours.length === 0) return;
+
+    this._clearBossParkour(null);
+
+    const template = b.parkours[b.parkourIndex % b.parkours.length];
+    b.parkourIndex++;
+
+    const pkGroup = new THREE.Group();
+    this.group.add(pkGroup);
+
+    const pkStoneMat = new THREE.MeshStandardMaterial({
+      color: 0xf4f1ea,
+      emissive: 0x1e3a5f,
+      emissiveIntensity: 0.22,
+      roughness: 0.55
+    });
+    const pkTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xffd166,
+      emissive: 0xff9f1c,
+      emissiveIntensity: 0.75,
+      roughness: 0.25
+    });
+    const pkMoveMat = new THREE.MeshStandardMaterial({
+      color: 0x38e8ff,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.5,
+      roughness: 0.25
+    });
+
+    const tempSolids = [];
+    (template.platforms ?? []).forEach((p) => {
+      const [w, h, d] = p.size;
+      const [x, topY, z] = p.pos;
+      const centerY = topY - h / 2;
+
+      const platGroup = new THREE.Group();
+      platGroup.position.set(x, centerY, z);
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), p.move ? pkMoveMat : pkStoneMat);
+      base.castShadow = true;
+      base.receiveShadow = true;
+      platGroup.add(base);
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.22, d + 0.14), pkTrimMat);
+      cap.position.y = h / 2 - 0.09;
+      platGroup.add(cap);
+
+      pkGroup.add(platGroup);
+
+      const solidObj = {
+        mesh: platGroup,
+        basePos: new THREE.Vector3(x, centerY, z),
+        size: new THREE.Vector3(w, h, d),
+        move: p.move || null,
+        surface: this.activeMutator === 'ice' ? 'ice' : 'normal',
+        isBossTemp: true,
+        delta: new THREE.Vector3(),
+        box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
+      };
+      this._updateSolidBox(solidObj);
+      this.solids.push(solidObj);
+      tempSolids.push(solidObj);
+
+      if (particles) {
+        particles.spawnRing(new THREE.Vector3(x, topY + 0.1, z), 0xffd166, 0.5, 2.8, 0.45);
+      }
+    });
+
+    // Jump Pad temporanei del mini-parkour
+    const padBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e2638, roughness: 0.4, metalness: 0.6 });
+    const padGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x38ff9c,
+      emissive: 0x10cc70,
+      emissiveIntensity: 1.6,
+      roughness: 0.2
+    });
+
+    (template.jumpPads ?? []).forEach((jp) => {
+      const [x, topY, z] = jp.pos;
+      const [w, h, d] = jp.size;
+      const padGroup = new THREE.Group();
+      padGroup.position.set(x, topY - h / 2, z);
+
+      const frame = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.52, w * 0.58, h, 8), padBaseMat);
+      padGroup.add(frame);
+
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.42, w * 0.42, h * 0.45, 8), padGlowMat);
+      plate.position.y = h * 0.38;
+      padGroup.add(plate);
+
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(w * 0.32, 0.05, 8, 20),
+        new THREE.MeshBasicMaterial({ color: 0xaaffdd })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = h * 0.72;
+      padGroup.add(ring);
+
+      pkGroup.add(padGroup);
+
+      this.jumpPads.push({
+        mesh: padGroup,
+        plate,
+        ring,
+        pos: new THREE.Vector3(x, topY, z),
+        topY,
+        power: jp.power ?? 20,
+        bounceAnim: 0,
+        isBossTemp: true,
+        box: {
+          minX: x - w / 2,
+          maxX: x + w / 2,
+          minZ: z - d / 2,
+          maxZ: z + d / 2
+        }
+      });
+    });
+
+    // Pericoli rotanti temporanei del mini-parkour
+    const hazardHubMat = new THREE.MeshStandardMaterial({ color: 0x261d2e, metalness: 0.7, roughness: 0.3 });
+    const hazardBeamMat = new THREE.MeshStandardMaterial({
+      color: 0xff3b5c,
+      emissive: 0xff1f4b,
+      emissiveIntensity: 1.8,
+      roughness: 0.2
+    });
+
+    (template.hazards ?? []).forEach((hz) => {
+      const [x, y, z] = hz.pos;
+      const hzGroup = new THREE.Group();
+      hzGroup.position.set(x, y, z);
+
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 0.9, 10), hazardHubMat);
+      hub.position.y = -0.3;
+      hzGroup.add(hub);
+
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, hz.length, 10), hazardBeamMat);
+      beam.rotation.z = Math.PI / 2;
+      hzGroup.add(beam);
+
+      pkGroup.add(hzGroup);
+
+      this.hazards.push({
+        mesh: hzGroup,
+        center: new THREE.Vector3(x, y, z),
+        halfLength: hz.length / 2,
+        radius: 0.2,
+        speed: hz.speed,
+        angle: 0,
+        isBossTemp: true
+      });
+    });
+
+    b.activeParkour = {
+      name: template.name,
+      group: pkGroup,
+      solids: tempSolids
+    };
+    b.parkourTimer = b.parkourDuration;
+
+    audio?.playParkourSpawn?.();
+    if (particles) {
+      particles.spawnRing(b.headWorldPos, 0x38e8ff, 0.8, 4.2, 0.55);
+    }
+    this._showBossToast(`${template.name} — Colpisci la testa!`);
+    this._updateBossHud();
+  }
+
+  _clearBossParkour(player) {
+    const b = this.bossState;
+    if (!b || !b.activeParkour) return;
+
+    if (player && player.currentPlatform && player.currentPlatform.isBossTemp) {
+      player.currentPlatform = null;
+      player.grounded = false;
+    }
+
+    const pkGroup = b.activeParkour.group;
+    this.group.remove(pkGroup);
+    pkGroup.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) obj.material.dispose();
+    });
+
+    this.solids = this.solids.filter((s) => !s.isBossTemp);
+    this.jumpPads = this.jumpPads.filter((jp) => !jp.isBossTemp);
+    this.hazards = this.hazards.filter((hz) => !hz.isBossTemp);
+
+    b.activeParkour = null;
+    this._updateBossHud();
+  }
+
+  _spawnBossJudgmentColumn(player) {
+    const arenaSpots = [
+      [0, 0, 4.5],
+      [-10.5, 0.5, -2.5],
+      [-11.5, 1.0, -14.5],
+      [0, 1.3, -24.5],
+      [11.5, 1.0, -14.5],
+      [10.5, 0.5, -2.5]
+    ];
+
+    let target = arenaSpots[Math.floor(Math.random() * arenaSpots.length)];
+    // Mira vicino al giocatore se si trova nell'arena
+    if (player && player.pos.y < 4.5) {
+      target = [player.pos.x, Math.max(0, player.pos.y), player.pos.z];
+    }
+
+    const [bx, by, bz] = target;
+    const radius = 1.9;
+    const height = 22;
+
+    const colGroup = new THREE.Group();
+    colGroup.position.set(bx, by, bz);
+
+    const outerFloorRing = new THREE.Mesh(
+      new THREE.RingGeometry(radius * 0.88, radius * 1.02, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd166,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    outerFloorRing.rotation.x = -Math.PI / 2;
+    outerFloorRing.position.y = 0.08;
+    colGroup.add(outerFloorRing);
+
+    const innerShrinkRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.15, radius * 0.92, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xff4e6a,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    innerShrinkRing.rotation.x = -Math.PI / 2;
+    innerShrinkRing.position.y = 0.09;
+    colGroup.add(innerShrinkRing);
+
+    const guideRay = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.14, height, 10, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe066,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    guideRay.position.y = height * 0.5;
+    colGroup.add(guideRay);
+
+    const pillarGroup = new THREE.Group();
+    pillarGroup.visible = false;
+
+    const coreBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.58, radius * 0.62, height, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    coreBeam.position.y = height * 0.5;
+    pillarGroup.add(coreBeam);
+
+    const outerBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.98, radius * 1.04, height, 20, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xff9f1c,
+        transparent: true,
+        opacity: 0.52,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    outerBeam.position.y = height * 0.5;
+    pillarGroup.add(outerBeam);
+
+    colGroup.add(pillarGroup);
+    this.group.add(colGroup);
+
+    // Usa il sistema judgmentColumns esistente con auto-pulizia a fine colpo
+    this.judgmentColumns.push({
+      mesh: colGroup,
+      basePos: new THREE.Vector3(bx, by, bz),
+      pos: new THREE.Vector3(bx, by, bz),
+      outerFloorRing,
+      innerShrinkRing,
+      guideRay,
+      pillarGroup,
+      outerBeam,
+      radius,
+      height,
+      interval: 2.35,
+      warning: 1.35,
+      duration: 0.85,
+      phase: -this.time + 0.05,
+      continuous: false,
+      move: null,
+      isActive: false,
+      sparkAcc: 0,
+      oneShotLife: 2.28
+    });
+  }
+
+  _updateBoss(dt, particles, player, audio) {
+    const b = this.bossState;
+    if (!b) return;
+
+    b.hitCooldown = Math.max(0, b.hitCooldown - dt);
+
+    // Sequenza di sconfitta
+    if (b.defeated) {
+      b.defeatTimer += dt;
+      b.bodyGroup.position.y = 2.5 - b.defeatTimer * 1.8;
+      b.bodyGroup.rotation.z = Math.sin(this.time * 28) * 0.08;
+      if (particles && Math.random() < dt * 22) {
+        const randOffset = new THREE.Vector3(
+          (Math.random() - 0.5) * 4.5,
+          2 + Math.random() * 6,
+          (Math.random() - 0.5) * 4.5
+        );
+        particles.spawnBurst(b.pos.clone().add(randOffset), 0xffd166, 8, 7, 0.45, 5);
+      }
+      return;
+    }
+
+    // Animazione idle / reazione danno del Guardiano
+    if (b.hurtAnim > 0) {
+      b.hurtAnim = Math.max(0, b.hurtAnim - dt * 2.2);
+      b.bodyGroup.position.y = 2.5 - Math.sin(b.hurtAnim * Math.PI) * 0.75;
+      b.bodyGroup.rotation.x = -Math.sin(b.hurtAnim * Math.PI) * 0.22;
+    } else {
+      b.bodyGroup.position.y = 2.5 + Math.sin(this.time * 2.1) * 0.22;
+      b.bodyGroup.rotation.x = b.activeParkour ? 0.14 : 0; // Si china leggermente quando il nucleo è esposto
+    }
+
+    b.shoulderL.position.y = 4.1 + Math.sin(this.time * 3.0) * 0.25;
+    b.shoulderR.position.y = 4.1 + Math.cos(this.time * 3.0) * 0.25;
+
+    // Stato del Nucleo Cranico (esposto durante i mini-parkour)
+    const isVulnerable = Boolean(b.activeParkour);
+    b.headCore.rotation.y += dt * (isVulnerable ? 4.2 : 1.1);
+    b.crownRingA.rotation.z += dt * (isVulnerable ? 3.2 : 0.8);
+    b.crownRingB.rotation.y -= dt * (isVulnerable ? 2.6 : 0.6);
+    b.targetBeacon.visible = isVulnerable;
+
+    if (isVulnerable) {
+      const pulse = 1 + Math.sin(this.time * 8) * 0.14;
+      b.headCore.scale.setScalar(pulse);
+      b.coreMat.color.setHex(0x38e8ff);
+      b.coreMat.emissive.setHex(0xffd166);
+      b.coreMat.emissiveIntensity = 2.2;
+      b.targetBeacon.position.y = 3.35 + Math.sin(this.time * 6) * 0.25;
+    } else {
+      b.headCore.scale.setScalar(0.85);
+      b.coreMat.color.setHex(0x64748b);
+      b.coreMat.emissive.setHex(0x1e293b);
+      b.coreMat.emissiveIntensity = 0.5;
+    }
+
+    // Guarda verso il giocatore
+    if (player) {
+      const targetYaw = Math.atan2(player.pos.x - b.pos.x, player.pos.z - b.pos.z);
+      const diff = Math.atan2(Math.sin(targetYaw - b.headGroup.rotation.y), Math.cos(targetYaw - b.headGroup.rotation.y));
+      b.headGroup.rotation.y += diff * Math.min(1, dt * 4);
+    }
+
+    // Gestione Fasci Rotanti del Boss
+    const beamSpeeds = [0.85, 1.12, 1.42];
+    const activeBeamCount = b.phase === 1 ? 1 : 2;
+    const spd = beamSpeeds[Math.min(2, b.phase - 1)];
+
+    if (b.phase === 3) {
+      b.beamReverseTimer += dt;
+      if (b.beamReverseTimer >= 4.5) {
+        b.beamReverseTimer = 0;
+        b.beamDir *= -1;
+      }
+    }
+
+    for (let i = 0; i < b.beams.length; i++) {
+      const beam = b.beams[i];
+      beam.active = i < activeBeamCount;
+      beam.pivot.visible = beam.active;
+      if (beam.active) {
+        beam.angle += spd * b.beamDir * dt;
+        beam.pivot.rotation.y = beam.angle;
+      }
+    }
+
+    // Colonne di Giudizio periodiche
+    const colCooldowns = [3.6, 2.7, 2.1];
+    b.columnTimer -= dt;
+    if (b.columnTimer <= 0) {
+      b.columnTimer = colCooldowns[Math.min(2, b.phase - 1)];
+      this._spawnBossJudgmentColumn(player);
+      if (b.phase === 3) {
+        this._spawnBossJudgmentColumn(null);
+      }
+    }
+
+    // Pulizia delle Colonne di Giudizio temporanee del Boss
+    for (let i = this.judgmentColumns.length - 1; i >= 0; i--) {
+      const jc = this.judgmentColumns[i];
+      if (jc.oneShotLife !== undefined) {
+        jc.oneShotLife -= dt;
+        if (jc.oneShotLife <= 0) {
+          this.group.remove(jc.mesh);
+          jc.mesh.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material) o.material.dispose();
+          });
+          this.judgmentColumns.splice(i, 1);
+        }
+      }
+    }
+
+    // Ciclo Mini-Parkour Tematici
+    if (b.activeParkour) {
+      b.parkourTimer -= dt;
+      if (b.parkourTimer <= 0) {
+        this._clearBossParkour(player);
+        b.stateTimer = b.attackCycleDuration;
+        this._showBossToast('Il percorso svanisce! Attendi la prossima apertura!');
+      } else if (Math.ceil(b.parkourTimer + dt) !== Math.ceil(b.parkourTimer)) {
+        this._updateBossHud();
+      }
+    } else {
+      b.stateTimer -= dt;
+      if (b.stateTimer <= 0) {
+        this._spawnBossParkour(particles, audio);
+      }
+    }
+  }
+
+  _checkBossInteractions(player, particles, audio, callbacks) {
+    const b = this.bossState;
+    if (!b) return;
+
+    // Completamento livello al termine dell'animazione di sconfitta
+    if (b.defeated) {
+      if (b.defeatTimer >= 1.65) {
+        b.defeatTimer = -999;
+        audio?.playPortal?.();
+        callbacks.onLevelComplete();
+      }
+      return;
+    }
+
+    if (!b.activeParkour || b.hitCooldown > 0) return;
+
+    const pCenter = new THREE.Vector3(player.pos.x, player.pos.y + 0.75, player.pos.z);
+    const distToHead = pCenter.distanceTo(b.headWorldPos);
+
+    // Il giocatore colpisce la testa/nucleo saltandoci sopra, con Schianto o con Scatto
+    const isAttacking =
+      player.isPounding ||
+      player.justPounded ||
+      player.dashTimer > 0 ||
+      player.pos.y >= b.headWorldPos.y - 1.35;
+
+    if (distToHead <= b.headHitRadius && isAttacking) {
+      b.hp = Math.max(0, b.hp - 1);
+      b.hitCooldown = 1.2;
+      b.hurtAnim = 1.0;
+
+      // Rimbalzo sicuro verso l'arena con invulnerabilità temporanea
+      const pushDir = new THREE.Vector3(player.pos.x - b.pos.x, 0, player.pos.z - b.pos.z);
+      if (pushDir.lengthSq() < 0.01) pushDir.set(0, 0, 1);
+      pushDir.normalize();
+
+      player.vel.set(pushDir.x * 11.5, 13.5, pushDir.z * 11.5);
+      player.grounded = false;
+      player.currentPlatform = null;
+      player.isPounding = false;
+      player.poundWindup = 0;
+      player.visual.rotation.x = 0;
+      player.canDoubleJump = true;
+      player.dashInvulnTimer = 1.4;
+
+      this._clearBossParkour(player);
+
+      if (particles) {
+        particles.spawnRing(b.headWorldPos, 0xffd166, 0.8, 5.5, 0.55);
+        particles.spawnRing(b.headWorldPos, 0x38e8ff, 0.5, 4.2, 0.45);
+        particles.spawnBurst(b.headWorldPos, 0xffd166, 28, 9.5, 0.6, 5);
+      }
+
+      if (b.hp <= 0) {
+        b.defeated = true;
+        b.defeatTimer = 0;
+        b.beams.forEach((bm) => {
+          bm.active = false;
+          bm.pivot.visible = false;
+        });
+        audio?.playBossDefeat?.();
+        this._showBossToast('COLOSSO DELLE ROVINE SOLARI SCONFITTO!');
+      } else {
+        b.phase = b.maxHp - b.hp + 1;
+        b.stateTimer = Math.max(3.6, b.attackCycleDuration - (b.phase - 1) * 0.7);
+        audio?.playBossHit?.();
+        audio?.playBossRoar?.();
+        this._showBossToast(`COLPO DIRETTO! FASE ${b.phase} DEL GUARDIANO!`);
+      }
+
+      this._updateBossHud();
     }
   }
 
@@ -2485,5 +3319,9 @@ export class LevelManager {
     this.checkpoints = [];
     this.decorations = [];
     this.portal = null;
+    this.bossState = null;
+    if (this.bossHudEl) {
+      this.bossHudEl.classList.remove('active');
+    }
   }
 }

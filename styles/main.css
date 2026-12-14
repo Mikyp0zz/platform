@@ -1079,3 +1079,90 @@ h1 {
   background: rgba(255, 255, 255, 0.18);
   border-radius: 999px;
 }
+
+/* ---------------- BOSS FIGHT HUD ---------------- */
+#boss-hud {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, calc(100vw - 380px));
+  min-width: 290px;
+  background: rgba(12, 16, 28, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 202, 75, 0.38);
+  border-radius: 16px;
+  padding: 11px 18px 13px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5), 0 0 24px rgba(255, 170, 50, 0.14);
+  display: none;
+  flex-direction: column;
+  gap: 7px;
+  z-index: 12;
+  pointer-events: none;
+}
+
+#hud.visible #boss-hud.active {
+  display: flex;
+}
+
+.boss-hud-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.boss-hud-title {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+.boss-hud-phase {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.boss-hp-track {
+  width: 100%;
+  height: 11px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.boss-hp-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ff4e6a, #ff9f1c, #ffca4b);
+  border-radius: 999px;
+  box-shadow: 0 0 14px rgba(255, 140, 50, 0.65);
+  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.boss-hud-status {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--muted);
+}
+
+.boss-hud-status.vulnerable {
+  color: #5ef2ff;
+  text-shadow: 0 0 10px rgba(56, 232, 255, 0.65);
+  animation: bossPulseText 1s infinite alternate;
+}
+
+@keyframes bossPulseText {
+  from { opacity: 0.78; }
+  to { opacity: 1; }
+}

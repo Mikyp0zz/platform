@@ -8,6 +8,7 @@ import { level1_7 } from './level1_7.js';
 import { level1_8 } from './level1_8.js';
 import { level1_9 } from './level1_9.js';
 import { level1_10 } from './level1_10.js';
+import { level1_11 } from './level1_11.js';
 
 import { level2 } from './level2.js';
 import { level2_2 } from './level2_2.js';
@@ -63,7 +64,8 @@ export const WORLD1_LEVELS = [
   level1_7,
   level1_8,
   level1_9,
-  level1_10
+  level1_10,
+  level1_11
 ];
 
 export const WORLD2_LEVELS = [

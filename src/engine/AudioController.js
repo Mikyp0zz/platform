@@ -98,4 +98,30 @@ export class AudioController {
         this.playTone({ type: 'sawtooth', freq: 220, endFreq: 70, duration: 0.26, volume: 0.18 });
         this.playTone({ type: 'square', freq: 150, endFreq: 55, duration: 0.22, volume: 0.12, delay: 0.04 });
       }
+
+      playParkourSpawn() {
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((n, i) => {
+          this.playTone({ type: 'triangle', freq: n, duration: 0.16, volume: 0.13, delay: i * 0.045 });
+        });
+      }
+
+      playBossRoar() {
+        this.playTone({ type: 'sawtooth', freq: 115, endFreq: 48, duration: 0.55, volume: 0.22 });
+        this.playTone({ type: 'triangle', freq: 82, endFreq: 38, duration: 0.65, volume: 0.24, delay: 0.05 });
+      }
+
+      playBossHit() {
+        this.playTone({ type: 'sawtooth', freq: 180, endFreq: 42, duration: 0.36, volume: 0.24 });
+        this.playTone({ type: 'sine', freq: 980, endFreq: 320, duration: 0.28, volume: 0.18 });
+        this.playTone({ type: 'triangle', freq: 1320, endFreq: 660, duration: 0.24, volume: 0.14, delay: 0.05 });
+      }
+
+      playBossDefeat() {
+        this.playTone({ type: 'sawtooth', freq: 140, endFreq: 36, duration: 0.7, volume: 0.22 });
+        const fanfare = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
+        fanfare.forEach((n, i) => {
+          this.playTone({ type: 'triangle', freq: n, duration: 0.34, volume: 0.16, delay: 0.12 + i * 0.08 });
+        });
+      }
     }
