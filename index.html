@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AETHERIA — 3D Platformer</title>
+  <link rel="stylesheet" href="./styles/main.css" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="game-container"></div>
+
+  <!-- In-Game HUD -->
+  <div id="hud">
+    <div class="hud-top">
+      <div class="hud-card">
+        <div class="level-tag" id="hud-level-tag">LIVELLO 1</div>
+        <div class="level-name" id="hud-level-name">Caricamento...</div>
+        <div class="gems-row">
+          <span class="gem-icon"></span>
+          <span id="hud-gems">0 / 0</span>
+        </div>
+      </div>
+
+      <div class="hud-card timer-box">
+        <div class="timer-value" id="hud-timer">00:00.00</div>
+        <div class="hud-hints">
+          <span><span class="kbd">R</span>Respawn</span>
+          <span><span class="kbd">ESC</span>Pausa</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="dash-wrapper">
+        <span class="dash-label">DASH</span>
+        <div class="dash-bar-bg">
+          <div class="dash-bar-fill" id="hud-dash-fill"></div>
+        </div>
+      </div>
+      <div class="controls-strip">
+        <span><span class="kbd">WASD</span>Muovi</span>
+        <span><span class="kbd">SPAZIO</span>Salto / Doppio Salto</span>
+        <span><span class="kbd">SHIFT / RMB</span>Dash</span>
+        <span><span class="kbd">CTRL / C</span>Schianto</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="crosshair"></div>
+  <div id="toast">CHECKPOINT ATTIVATO</div>
+
+ <!-- Start Screen -->
+  <div class="overlay active" id="menu-overlay">
+    <div class="menu-bottom">
+      <div class="menu-header">
+        <span class="menu-brand">AETHERIA</span>
+        <span class="menu-sep">•</span>
+        <span id="menu-world-tag" class="menu-world-tag">MONDO 01</span>
+      </div>
+
+      <h2 id="menu-world-title" class="menu-world-title">Rovine Solari</h2>
+      <p class="menu-hint">Clicca un'isola o usa ← → per scegliere • Trascina per ruotare • Invio per giocare</p>
+
+      <div class="menu-controls-bar">
+        <div class="level-grid" id="level-grid"></div>
+        <button class="btn-primary btn-play-compact" id="btn-play">GIOCA MONDO 1</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause Overlay -->
+  <div class="overlay" id="pause-overlay">
+    <div class="panel" style="max-width: 460px;">
+      <div class="eyebrow">Gioco in Pausa</div>
+      <h1 style="font-size: 36px;">PAUSA</h1>
+      <p class="subtitle" style="margin-bottom: 18px;">
+        Clicca su Riprendi per riattivare il controllo del mouse.
+      </p>
+      <div class="btn-row" style="flex-direction: column;">
+        <button class="btn-primary" id="btn-resume">RIPRENDI</button>
+        <button class="btn-secondary" id="btn-restart-level">RICOMINCIA LIVELLO</button>
+        <button class="btn-secondary" id="btn-toggle-audio">AUDIO: ATTIVO</button>
+        <button class="btn-secondary" id="btn-back-menu">MENU PRINCIPALE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Victory Overlay -->
+  <div class="overlay" id="victory-overlay">
+    <div class="panel" style="max-width: 520px;">
+      <div class="eyebrow">Santuario Completato</div>
+      <h1 style="font-size: 42px;">VITTORIA!</h1>
+      <p class="subtitle">
+        Hai conquistato tutte le Rovine Solari di Aetheria!
+      </p>
+      <div class="stats-grid">
+        <div class="stat-box">
+          <div class="stat-label">Tempo Totale</div>
+          <div class="stat-val" id="victory-time">00:00.00</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Gemme Raccolte</div>
+          <div class="stat-val" id="victory-gems">0 / 0</div>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn-primary" id="btn-play-again">NUOVA RUN</button>
+        <button class="btn-secondary" id="btn-victory-menu">SELEZIONA LIVELLO</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
