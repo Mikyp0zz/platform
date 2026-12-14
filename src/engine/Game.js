@@ -345,6 +345,7 @@ export class Game {
     this.levelManager.group.visible = false;
     this.player.root.visible = false;
     this.player.dropShadow.visible = false;
+    if (this.player.echoRoot) this.player.echoRoot.visible = false;
     this.worldMap.setVisible(true);
     this._syncMenuSelection(this.worldMap.selectedIndex);
 
@@ -436,6 +437,7 @@ export class Game {
 
       let blocked = false;
       for (let j = 0; j < this.levelManager.solids.length; j++) {
+        if (this.levelManager.solids[j].disabled) continue;
         const b = this.levelManager.solids[j].box;
         if (
           testX > b.minX - 0.35 && testX < b.maxX + 0.35 &&
@@ -497,7 +499,7 @@ export class Game {
         this.showToast('RESPAWN AL CHECKPOINT');
       }
 
-      this.levelManager.update(dt, this.particles);
+      this.levelManager.update(dt, this.particles, this.player);
       this.player.update(
         dt,
         this.input,

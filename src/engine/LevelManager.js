@@ -31,6 +31,11 @@ export class LevelManager {
     this.solids = [];
     this.jumpPads = [];
     this.craters = [];
+    this.shadowPortals = [];
+    this.eclipsePlatforms = [];
+    this.twilightBeams = [];
+    this.shadowEchoConfig = null;
+    this.shadowEchoZones = [];
     this.hazards = [];
     this.gems = [];
     this.checkpoints = [];
@@ -440,6 +445,202 @@ export class LevelManager {
       });
     }
 
+    // 3c. Eco del Crepuscolo (livello intero o sezioni specifiche della torre)
+    this.shadowEchoConfig = cfg.shadowEcho
+      ? (typeof cfg.shadowEcho === 'object' ? cfg.shadowEcho : { enabled: true, delay: 0.4 })
+      : null;
+    this.shadowEchoZones = cfg.shadowEchoZones ?? [];
+
+    // 3d. Varchi d'Ombra (Mini-portali accoppiati pavimento/muro)
+    const shadowPortals = cfg.shadowPortals ?? [];
+    if (shadowPortals.length > 0) {
+      const buildPortalNode = (nodeCfg, pairColor) => {
+        const [x, y, z] = nodeCfg.pos;
+        const nArr = nodeCfg.normal ?? [0, 1, 0];
+        const normal = new THREE.Vector3(...nArr).normalize();
+        const radius = nodeCfg.radius ?? 1.35;
+
+        const nodeGroup = new THREE.Group();
+        nodeGroup.position.set(x, y, z).addScaledVector(normal, 0.04);
+        nodeGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+
+        const pool = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius * 0.92, radius, 0.08, 24),
+          new THREE.MeshBasicMaterial({ color: 0x0b0514 })
+        );
+        nodeGroup.add(pool);
+
+        const runeRing = new THREE.Mesh(
+          new THREE.TorusGeometry(radius * 0.95, 0.09, 10, 28),
+          new THREE.MeshStandardMaterial({
+            color: pairColor,
+            emissive: pairColor,
+            emissiveIntensity: 1.8,
+            roughness: 0.2
+          })
+        );
+        runeRing.rotation.x = Math.PI / 2;
+        runeRing.position.y = 0.05;
+        nodeGroup.add(runeRing);
+
+        const glyphs = [];
+        const glyphGeo = new THREE.OctahedronGeometry(0.16, 0);
+        const glyphMat = new THREE.MeshBasicMaterial({ color: pairColor });
+        for (let g = 0; g < 4; g++) {
+          const gl = new THREE.Mesh(glyphGeo, glyphMat);
+          nodeGroup.add(gl);
+          glyphs.push(gl);
+        }
+
+        this.group.add(nodeGroup);
+        return {
+          mesh: nodeGroup,
+          runeRing,
+          glyphs,
+          pos: new THREE.Vector3(x, y, z),
+          normal,
+          radius
+        };
+      };
+
+      shadowPortals.forEach((sp, idx) => {
+        const pairColor = sp.color ?? (idx % 2 === 0 ? 0xa855f7 : 0x38bdf8);
+        const nodeA = buildPortalNode(sp.a, pairColor);
+        const nodeB = buildPortalNode(sp.b, pairColor);
+        this.shadowPortals.push({
+          a: nodeA,
+          b: nodeB,
+          color: pairColor,
+          boost: sp.boost ?? 1.0,
+          particleAcc: idx * 0.14
+        });
+      });
+    }
+
+    // 3e. Piattaforme d'Eclissi & Fari Crepuscolari (Luce contro Ombra)
+    const eclipsePlatforms = cfg.eclipsePlatforms ?? [];
+    if (eclipsePlatforms.length > 0) {
+      eclipsePlatforms.forEach((ep) => {
+        const [w, h, d] = ep.size;
+        const [x, topY, z] = ep.pos;
+        const centerY = topY - h / 2;
+
+        const platGroup = new THREE.Group();
+        platGroup.position.set(x, centerY, z);
+
+        const bodyMat = new THREE.MeshStandardMaterial({
+          color: 0x24133d,
+          emissive: 0x4c1d95,
+          emissiveIntensity: 0.55,
+          transparent: true,
+          opacity: 0.94,
+          roughness: 0.35
+        });
+        const rimMat = new THREE.MeshStandardMaterial({
+          color: 0xc084fc,
+          emissive: 0x7e22ce,
+          emissiveIntensity: 0.9,
+          transparent: true,
+          opacity: 0.95
+        });
+
+        const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
+        base.castShadow = true;
+        base.receiveShadow = true;
+        platGroup.add(base);
+
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.2, d + 0.14), rimMat);
+        cap.position.y = h / 2 - 0.08;
+        platGroup.add(cap);
+
+        this.group.add(platGroup);
+
+        const solidObj = {
+          mesh: platGroup,
+          basePos: new THREE.Vector3(x, centerY, z),
+          size: new THREE.Vector3(w, h, d),
+          move: ep.move || null,
+          surface: 'normal',
+          disabled: false,
+          delta: new THREE.Vector3(),
+          box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
+        };
+        this._updateSolidBox(solidObj);
+        this.solids.push(solidObj);
+
+        this.eclipsePlatforms.push({
+          solid: solidObj,
+          bodyMat,
+          rimMat,
+          litGrace: 0
+        });
+      });
+    }
+
+    const twilightBeams = cfg.twilightBeams ?? [];
+    if (twilightBeams.length > 0) {
+      const towerMat = new THREE.MeshStandardMaterial({ color: 0x161224, roughness: 0.7, metalness: 0.3 });
+      const sunOrbMat = new THREE.MeshStandardMaterial({
+        color: 0xffd166,
+        emissive: 0xff9f1c,
+        emissiveIntensity: 2.0
+      });
+
+      twilightBeams.forEach((tb) => {
+        const [bx, by, bz] = tb.pos;
+        const radius = tb.radius ?? 26;
+        const angleWidth = tb.angleWidth ?? 0.62;
+        const speed = tb.speed ?? 0.7;
+        const phase = tb.phase ?? 0;
+
+        const beaconGroup = new THREE.Group();
+        beaconGroup.position.set(bx, by, bz);
+
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 3.2, 8), towerMat);
+        pillar.position.y = 1.6;
+        pillar.castShadow = true;
+        beaconGroup.add(pillar);
+
+        const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 0), sunOrbMat);
+        orb.position.y = 3.7;
+        beaconGroup.add(orb);
+
+        const beamPivot = new THREE.Group();
+        beamPivot.position.y = 2.4;
+
+        const coneRadius = Math.tan(angleWidth * 0.5) * radius;
+        const coneGeo = new THREE.ConeGeometry(coneRadius, radius, 18, 1, true);
+        coneGeo.translate(0, -radius * 0.5, 0);
+        coneGeo.rotateX(-Math.PI / 2);
+
+        const coneMat = new THREE.MeshBasicMaterial({
+          color: 0xffb84d,
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending
+        });
+        const coneMesh = new THREE.Mesh(coneGeo, coneMat);
+        beamPivot.add(coneMesh);
+        beaconGroup.add(beamPivot);
+
+        this.group.add(beaconGroup);
+
+        this.twilightBeams.push({
+          pos: new THREE.Vector3(bx, by, bz),
+          beamPivot,
+          orb,
+          radius,
+          angleWidth,
+          speed,
+          phase,
+          minY: tb.minY ?? by - 12,
+          maxY: tb.maxY ?? by + 22
+        });
+      });
+    }
+
     // 4. Gemme Collezionabili
     if (gems.length > 0) {
       const gemGeo = new THREE.OctahedronGeometry(0.42, 0);
@@ -586,6 +787,23 @@ export class LevelManager {
     player.facingYaw = Math.PI;
   }
 
+  getActiveEchoConfig(playerPos) {
+    if (this.shadowEchoConfig && this.shadowEchoConfig.enabled !== false) {
+      return this.shadowEchoConfig;
+    }
+    for (let i = 0; i < this.shadowEchoZones.length; i++) {
+      const z = this.shadowEchoZones[i];
+      if (
+        playerPos.x >= z.min[0] && playerPos.x <= z.max[0] &&
+        playerPos.y >= z.min[1] && playerPos.y <= z.max[1] &&
+        playerPos.z >= z.min[2] && playerPos.z <= z.max[2]
+      ) {
+        return z;
+      }
+    }
+    return null;
+  }
+
   _computeBounds(cfg) {
     let minX = -20, maxX = 20;
     let minY = -6, maxY = 22;
@@ -707,7 +925,7 @@ export class LevelManager {
     p.box.maxZ = pos.z + halfZ;
   }
 
-  update(dt) {
+  update(dt, particles = null,player = null) {
     this.time += dt;
 
     // 1. Piattaforme mobili
@@ -835,6 +1053,177 @@ export class LevelManager {
         cr.magmaCore.material.color.setHex(0xff6a1a);
         cr.magmaCore.material.emissive.setHex(0xff2a00);
         cr.magmaCore.material.emissiveIntensity = 0.65 + Math.sin(this.time * 3 + i) * 0.2;
+      }
+    }
+
+    // 3c. Varchi d'Ombra (animazione, scia di collegamento e teletrasporto con slancio)
+    for (let i = 0; i < this.shadowPortals.length; i++) {
+      const sp = this.shadowPortals[i];
+      [sp.a, sp.b].forEach((node, nIdx) => {
+        node.runeRing.rotation.z += dt * (nIdx === 0 ? 1.8 : -1.8);
+        for (let g = 0; g < node.glyphs.length; g++) {
+          const ang = this.time * 2.4 + (g * Math.PI) / 2;
+          const r = node.radius * 1.05;
+          node.glyphs[g].position.set(
+            Math.cos(ang) * r,
+            0.22 + Math.sin(this.time * 4 + g) * 0.08,
+            Math.sin(ang) * r
+          );
+          node.glyphs[g].rotation.y += dt * 3;
+        }
+      });
+
+      if (particles) {
+        sp.particleAcc += dt;
+        if (sp.particleAcc >= 0.24) {
+          sp.particleAcc = 0;
+          const frac = (this.time * 0.9) % 1;
+          const linkPos = new THREE.Vector3().lerpVectors(sp.a.pos, sp.b.pos, frac);
+          linkPos.y += Math.sin(frac * Math.PI) * 1.5;
+          particles.spawnTrail(linkPos, sp.color);
+        }
+      }
+
+      if (player && player.portalCooldown <= 0) {
+        const pCenter = new THREE.Vector3(player.pos.x, player.pos.y + 0.74, player.pos.z);
+        const tryTeleport = (src, dst) => {
+          const isFloor = src.normal.y > 0.7;
+          const hit = isFloor
+            ? Math.hypot(player.pos.x - src.pos.x, player.pos.z - src.pos.z) < src.radius &&
+              player.pos.y >= src.pos.y - 0.5 &&
+              player.pos.y <= src.pos.y + 1.25
+            : pCenter.distanceTo(src.pos) < src.radius + 0.42;
+
+          if (!hit) return false;
+
+          const vInto = Math.max(0, -player.vel.dot(src.normal));
+          const vTan = player.vel.clone().addScaledVector(src.normal, player.vel.dot(src.normal));
+          const totalSpd = player.vel.length();
+
+          if (dst.normal.y > 0.7) {
+            player.pos.set(dst.pos.x, dst.pos.y + 0.16, dst.pos.z);
+            const launchUp = Math.min(28.0, Math.max(13.5, vInto * 0.8)) * sp.boost;
+            player.vel.set(vTan.x * sp.boost, launchUp, vTan.z * sp.boost);
+          } else {
+            player.pos.set(
+              dst.pos.x + dst.normal.x * 0.82,
+              dst.pos.y - 0.65,
+              dst.pos.z + dst.normal.z * 0.82
+            );
+            const launchOut = Math.max(15.5, vInto, totalSpd * 0.95) * sp.boost;
+            player.vel.set(
+              dst.normal.x * launchOut + vTan.x * 0.35,
+              Math.max(5.5, vTan.y * 0.6 + 4.8),
+              dst.normal.z * launchOut + vTan.z * 0.35
+            );
+            if (Math.hypot(player.vel.x, player.vel.z) > 0.5) {
+              player.facingYaw = Math.atan2(player.vel.x, player.vel.z);
+            }
+          }
+
+          player.grounded = false;
+          player.currentPlatform = null;
+          player.isPounding = false;
+          player.poundWindup = 0;
+          player.visual.rotation.x = 0;
+          player.dashTimer = 0;
+          player.canDoubleJump = true;
+          player.fromJumpPad = true;
+          player.portalCooldown = 0.42;
+          player.portalMomentumTimer = 0.52;
+          player.squash.set(0.68, 1.42, 0.68);
+
+          if (particles) {
+            particles.spawnRing(src.pos.clone().addScaledVector(src.normal, 0.2), sp.color, 0.4, 2.5, 0.35);
+            particles.spawnRing(dst.pos.clone().addScaledVector(dst.normal, 0.2), sp.color, 0.4, 2.8, 0.4);
+            particles.spawnBurst(dst.pos.clone().addScaledVector(dst.normal, 0.5), sp.color, 14, 6, 0.4, 6);
+          }
+          return true;
+        };
+
+        if (!tryTeleport(sp.a, sp.b)) {
+          tryTeleport(sp.b, sp.a);
+        }
+      }
+    }
+
+    // 3d. Fari Crepuscolari & Piattaforme d'Eclissi (solide nell'ombra, svaniscono nella luce)
+    for (let i = 0; i < this.twilightBeams.length; i++) {
+      const tb = this.twilightBeams[i];
+      const theta = this.time * tb.speed + tb.phase;
+      tb.beamPivot.rotation.y = theta;
+      tb.orb.rotation.y += dt * 1.8;
+    }
+
+    for (let i = 0; i < this.eclipsePlatforms.length; i++) {
+      const ep = this.eclipsePlatforms[i];
+      const s = ep.solid;
+      const px = s.mesh.position.x;
+      const py = s.mesh.position.y;
+      const pz = s.mesh.position.z;
+      const hw = s.size.x * 0.32;
+      const hd = s.size.z * 0.32;
+
+      const samples = [
+        [px, pz],
+        [px - hw, pz - hd],
+        [px + hw, pz - hd],
+        [px - hw, pz + hd],
+        [px + hw, pz + hd]
+      ];
+
+      let isLit = false;
+      for (let b = 0; b < this.twilightBeams.length; b++) {
+        const tb = this.twilightBeams[b];
+        if (py + s.size.y * 0.5 < tb.minY || py - s.size.y * 0.5 > tb.maxY) continue;
+        const theta = this.time * tb.speed + tb.phase;
+        let litCount = 0;
+
+        for (let k = 0; k < samples.length; k++) {
+          const dx = samples[k][0] - tb.pos.x;
+          const dz = samples[k][1] - tb.pos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= tb.radius) {
+            const ang = Math.atan2(dx, dz);
+            const diff = Math.atan2(Math.sin(ang - theta), Math.cos(ang - theta));
+            if (Math.abs(diff) <= tb.angleWidth * 0.5) litCount++;
+          }
+        }
+        if (litCount >= 2) {
+          isLit = true;
+          break;
+        }
+      }
+
+      if (isLit) {
+        ep.litGrace += dt;
+      } else {
+        ep.litGrace = 0;
+      }
+
+      const vanished = ep.litGrace > 0.18;
+      s.disabled = vanished;
+
+      if (vanished) {
+        ep.bodyMat.color.setHex(0xffb84d);
+        ep.bodyMat.emissive.setHex(0xff8c00);
+        ep.bodyMat.emissiveIntensity = 0.6;
+        ep.bodyMat.opacity = 0.14;
+        ep.rimMat.color.setHex(0xffd166);
+        ep.rimMat.opacity = 0.28;
+      } else if (ep.litGrace > 0) {
+        ep.bodyMat.color.setHex(0x9333ea);
+        ep.bodyMat.emissive.setHex(0xf59e0b);
+        ep.bodyMat.emissiveIntensity = 1.4;
+        ep.bodyMat.opacity = 0.72;
+        ep.rimMat.opacity = 0.85;
+      } else {
+        ep.bodyMat.color.setHex(0x24133d);
+        ep.bodyMat.emissive.setHex(0x4c1d95);
+        ep.bodyMat.emissiveIntensity = 0.55;
+        ep.bodyMat.opacity = 0.94;
+        ep.rimMat.color.setHex(0xc084fc);
+        ep.rimMat.opacity = 0.95;
       }
     }
 
@@ -1011,6 +1400,12 @@ export class LevelManager {
 
     this.solids = [];
     this.jumpPads = [];
+    this.craters = [];
+    this.shadowPortals = [];
+    this.eclipsePlatforms = [];
+    this.twilightBeams = [];
+    this.shadowEchoConfig = null;
+    this.shadowEchoZones = [];
     this.hazards = [];
     this.gems = [];
     this.checkpoints = [];

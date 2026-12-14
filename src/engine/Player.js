@@ -35,6 +35,24 @@ export class Player {
         this.isPounding = false;
         this.poundWindup = 0;
 
+        // Varchi d'Ombra & Eco del Crepuscolo
+        this.portalCooldown = 0;
+        this.portalMomentumTimer = 0;
+        this.echoClock = 0;
+        this.echoActive = false;
+        this.echoHarmful = false;
+        this.echoPos = new THREE.Vector3();
+        this.echoYaw = Math.PI;
+        this.echoHead = 0;
+        this.echoCount = 0;
+        this.echoBuffer = Array.from({ length: 240 }, () => ({
+          t: 0,
+          pos: new THREE.Vector3(),
+          yaw: Math.PI,
+          walkCycle: 0,
+          grounded: true
+        }));
+
         // Animazione & feedback
         this.walkCycle = 0;
         this.squash = new THREE.Vector3(1, 1, 1);
@@ -54,6 +72,7 @@ export class Player {
 
         this._buildMesh();
         this._buildDropShadow();
+        this._buildEchoMesh();
       }
 
       _buildMesh() {
@@ -188,6 +207,113 @@ export class Player {
         this.scene.add(this.dropShadow);
       }
 
+      _buildEchoMesh() {
+        this.echoRoot = new THREE.Group();
+        this.echoVisual = new THREE.Group();
+        this.echoRoot.add(this.echoVisual);
+
+        this.echoBodyMat = new THREE.MeshStandardMaterial({
+          color: 0x12061f,
+          emissive: 0x6b21a8,
+          emissiveIntensity: 1.1,
+          transparent: true,
+          opacity: 0.78,
+          roughness: 0.35
+        });
+        const echoDarkMat = new THREE.MeshStandardMaterial({
+          color: 0x090312,
+          emissive: 0x3b0764,
+          emissiveIntensity: 0.7,
+          transparent: true,
+          opacity: 0.82
+        });
+        const echoDangerMat = new THREE.MeshBasicMaterial({
+          color: 0xff2a6d
+        });
+
+        const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.62, 12), this.echoBodyMat);
+        torso.position.y = 0.72;
+        this.echoVisual.add(torso);
+
+        const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), echoDangerMat);
+        core.position.set(0, 0.78, 0.27);
+        this.echoVisual.add(core);
+
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), this.echoBodyMat);
+        head.position.y = 1.24;
+        this.echoVisual.add(head);
+
+        const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.16), echoDangerMat);
+        visor.position.set(0, 1.26, 0.17);
+        this.echoVisual.add(visor);
+
+        const armGeo = new THREE.CapsuleGeometry(0.075, 0.3, 6, 8);
+        this.echoLeftArm = new THREE.Group();
+        this.echoLeftArm.position.set(-0.33, 0.95, 0);
+        const lArmMesh = new THREE.Mesh(armGeo, echoDarkMat);
+        lArmMesh.position.y = -0.18;
+        this.echoLeftArm.add(lArmMesh);
+        this.echoVisual.add(this.echoLeftArm);
+
+        this.echoRightArm = new THREE.Group();
+        this.echoRightArm.position.set(0.33, 0.95, 0);
+        const rArmMesh = new THREE.Mesh(armGeo, echoDarkMat);
+        rArmMesh.position.y = -0.18;
+        this.echoRightArm.add(rArmMesh);
+        this.echoVisual.add(this.echoRightArm);
+
+        const legGeo = new THREE.CapsuleGeometry(0.09, 0.28, 6, 8);
+        this.echoLeftLeg = new THREE.Group();
+        this.echoLeftLeg.position.set(-0.14, 0.44, 0);
+        const lLegMesh = new THREE.Mesh(legGeo, echoDarkMat);
+        lLegMesh.position.y = -0.22;
+        this.echoLeftLeg.add(lLegMesh);
+        this.echoVisual.add(this.echoLeftLeg);
+
+        this.echoRightLeg = new THREE.Group();
+        this.echoRightLeg.position.set(0.14, 0.44, 0);
+        const rLegMesh = new THREE.Mesh(legGeo, echoDarkMat);
+        rLegMesh.position.y = -0.22;
+        this.echoRightLeg.add(rLegMesh);
+        this.echoVisual.add(this.echoRightLeg);
+
+        const ringGeo = new THREE.RingGeometry(0.38, 0.62, 24);
+        ringGeo.rotateX(-Math.PI / 2);
+        this.echoRingMat = new THREE.MeshBasicMaterial({
+          color: 0xff2a6d,
+          transparent: true,
+          opacity: 0.75,
+          side: THREE.DoubleSide
+        });
+        const ring = new THREE.Mesh(ringGeo, this.echoRingMat);
+        ring.position.y = 0.04;
+        this.echoRoot.add(ring);
+
+        this.echoRoot.visible = false;
+        this.scene.add(this.echoRoot);
+      }
+
+      _updateEchoVisuals(dt, walkCycle, grounded) {
+        this.echoRoot.visible = true;
+        this.echoRoot.position.copy(this.echoPos);
+        this.echoVisual.rotation.y = this.echoYaw;
+
+        if (grounded) {
+          const swing = Math.sin(walkCycle) * 0.72;
+          this.echoLeftLeg.rotation.x = swing;
+          this.echoRightLeg.rotation.x = -swing;
+          this.echoLeftArm.rotation.x = -swing * 0.85;
+          this.echoRightArm.rotation.x = swing * 0.85;
+          this.echoVisual.position.y = Math.abs(Math.sin(walkCycle)) * 0.07;
+        } else {
+          this.echoLeftLeg.rotation.x = 0.35;
+          this.echoRightLeg.rotation.x = -0.35;
+          this.echoLeftArm.rotation.x = -2.2;
+          this.echoRightArm.rotation.x = -2.2;
+          this.echoVisual.position.y = 0;
+        }
+      }
+
       setSpawn(vec3) {
         this.spawnPoint.copy(vec3);
       }
@@ -206,6 +332,14 @@ export class Player {
         this.dashInvulnTimer = 0.4;
         this.isPounding = false;
         this.poundWindup = 0;
+        this.portalCooldown = 0;
+        this.portalMomentumTimer = 0;
+        this.echoClock = 0;
+        this.echoHead = 0;
+        this.echoCount = 0;
+        this.echoActive = false;
+        this.echoHarmful = false;
+        if (this.echoRoot) this.echoRoot.visible = false;
         this.squash.set(0.75, 1.3, 0.75);
         this.root.position.copy(this.pos);
         if (particles) {
@@ -240,6 +374,8 @@ export class Player {
         this.dashCooldown = Math.max(0, this.dashCooldown - dt);
         this.dashInvulnTimer = Math.max(0, this.dashInvulnTimer - dt);
 
+        this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+        this.portalMomentumTimer = Math.max(0, this.portalMomentumTimer - dt);
         // 3. Direzione di input relativa alla telecamera
         const moveInput = input.getMoveVector();
         const forward = new THREE.Vector3(-Math.sin(cameraYaw), 0, -Math.cos(cameraYaw));
@@ -322,8 +458,8 @@ export class Player {
           }
 
           let effectiveMaxSpeed = this.maxSpeed;
-          let accel = this.grounded ? this.groundAccel : this.airAccel;
-          let friction = this.grounded ? this.groundFriction : this.airDrag;
+          let accel = this.grounded ? this.groundAccel : (this.portalMomentumTimer > 0 ? 10 : this.airAccel);
+          let friction = this.grounded ? this.groundFriction : (this.portalMomentumTimer > 0 ? 0.8 : this.airDrag);
 
           if (this.grounded) {
             if (surface === 'ice') {
@@ -340,8 +476,11 @@ export class Player {
           }
 
           if (hasMoveInput) {
-            const targetVX = wishDir.x * effectiveMaxSpeed;
-            const targetVZ = wishDir.z * effectiveMaxSpeed;
+            const currentHSpeed = Math.hypot(this.vel.x, this.vel.z);
+            const keepBoost = !this.grounded && this.portalMomentumTimer > 0 && currentHSpeed > effectiveMaxSpeed;
+            const targetSpeed = keepBoost ? currentHSpeed : effectiveMaxSpeed;
+            const targetVX = wishDir.x * targetSpeed;
+            const targetVZ = wishDir.z * targetSpeed;
             const dvx = targetVX - this.vel.x;
             const dvz = targetVZ - this.vel.z;
             const dLen = Math.hypot(dvx, dvz);
@@ -521,6 +660,96 @@ export class Player {
           return;
         }
 
+        // 9b. Eco del Crepuscolo (sosia d'ombra a 1,5s di ritardo; elimina il giocatore al contatto)
+      const echoZone = levelManager.getActiveEchoConfig(this.pos);
+      if (echoZone) {
+        this.echoClock += dt;
+        const slot = this.echoBuffer[this.echoHead];
+        slot.t = this.echoClock;
+        slot.pos.copy(this.pos);
+        slot.yaw = this.facingYaw;
+        slot.walkCycle = this.walkCycle;
+        slot.grounded = this.grounded;
+        this.echoHead = (this.echoHead + 1) % this.echoBuffer.length;
+        if (this.echoCount < this.echoBuffer.length) this.echoCount++;
+
+        const delay = echoZone.delay ?? 1.5;
+        const targetTime = this.echoClock - delay;
+
+        if (targetTime <= 0) {
+          // Fase iniziale di materializzazione (1,5s prima di iniziare l'inseguimento)
+          const firstIdx = (this.echoHead - this.echoCount + this.echoBuffer.length) % this.echoBuffer.length;
+          const startSample = this.echoBuffer[firstIdx];
+          this.echoActive = true;
+          this.echoHarmful = false;
+          this.echoPos.copy(startSample.pos);
+          this.echoYaw = startSample.yaw;
+
+          const ratio = Math.max(0.15, this.echoClock / Math.max(0.01, delay));
+          this.echoBodyMat.opacity = 0.22 + ratio * 0.35;
+          this.echoRingMat.color.setHex(0xa855f7);
+          this.echoRingMat.opacity = 0.35 + ratio * 0.35;
+          this._updateEchoVisuals(dt, startSample.walkCycle, startSample.grounded);
+        } else {
+          let newer = null;
+          let older = null;
+          for (let i = 0; i < this.echoCount; i++) {
+            const idx = (this.echoHead - 1 - i + this.echoBuffer.length) % this.echoBuffer.length;
+            const s = this.echoBuffer[idx];
+            if (s.t >= targetTime) {
+              newer = s;
+            } else {
+              older = s;
+              break;
+            }
+          }
+
+          const sample = newer || older;
+          if (sample) {
+            this.echoActive = true;
+            this.echoHarmful = true;
+            if (newer && older && newer.t > older.t) {
+              const alpha = (targetTime - older.t) / (newer.t - older.t);
+              this.echoPos.lerpVectors(older.pos, newer.pos, alpha);
+              this.echoYaw = newer.yaw;
+            } else {
+              this.echoPos.copy(sample.pos);
+              this.echoYaw = sample.yaw;
+            }
+
+            this.echoBodyMat.opacity = 0.78;
+            this.echoRingMat.color.setHex(0xff2a6d);
+            this.echoRingMat.opacity = 0.75 + Math.sin(this.echoClock * 10) * 0.15;
+            this._updateEchoVisuals(dt, sample.walkCycle, sample.grounded);
+
+            if (Math.random() < dt * 14) {
+              particles.spawnTrail(this.echoPos, 0x9333ea);
+            }
+
+            // Contatto letale: elimina e riporta al checkpoint
+            const dx = this.pos.x - this.echoPos.x;
+            const dz = this.pos.z - this.echoPos.z;
+            const horizDist = Math.hypot(dx, dz);
+            const vertOverlap = Math.abs((this.pos.y + this.height * 0.5) - (this.echoPos.y + this.height * 0.5));
+
+            if (horizDist < this.radius * 1.65 && vertOverlap < this.height * 0.85) {
+              particles.spawnBurst(this.pos.clone().add(new THREE.Vector3(0, 0.75, 0)), 0xff2a6d, 20, 7.5, 0.5, 10);
+              particles.spawnRing(this.echoPos.clone().add(new THREE.Vector3(0, 0.2, 0)), 0xa855f7, 0.4, 2.8, 0.4);
+              this.respawn(particles, audio, true);
+              triggerShake(0.34);
+              return;
+            }
+          }
+        }
+      } else if (this.echoActive || this.echoCount > 0) {
+        this.echoClock = 0;
+        this.echoHead = 0;
+        this.echoCount = 0;
+        this.echoActive = false;
+        this.echoHarmful = false;
+        if (this.echoRoot) this.echoRoot.visible = false;
+      }
+
         // 10. Aggiornamento grafica personaggio & ombra a terra
         this._updateVisuals(dt);
         this._updateDropShadow(levelManager.solids);
@@ -532,6 +761,7 @@ export class Player {
         const maxY = this.pos.y + this.height - 0.04;
 
         for (let i = 0; i < solids.length; i++) {
+          if (solids[i].disabled) continue;
           const b = solids[i].box;
           if (maxY <= b.minY || minY >= b.maxY) continue;
 
@@ -573,6 +803,7 @@ export class Player {
         let landedOn = null;
 
         for (let i = 0; i < solids.length; i++) {
+          if (solids[i].disabled) continue;
           const plat = solids[i];
           const b = plat.box;
           if (this.pos.x + r <= b.minX || this.pos.x - r >= b.maxX) continue;
@@ -664,6 +895,7 @@ export class Player {
       _updateDropShadow(solids) {
         let bestY = -Infinity;
         for (let i = 0; i < solids.length; i++) {
+          if (solids[i].disabled) continue;
           const b = solids[i].box;
           if (
             this.pos.x >= b.minX - 0.15 &&

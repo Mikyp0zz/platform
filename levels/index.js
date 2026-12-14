@@ -32,6 +32,16 @@ import { level3_9 } from './level3_9.js';
 import { level3_10 } from './level3_10.js';
 
 import { level4 } from './level4.js';
+import { level4_2 } from './level4_2.js';
+import { level4_3 } from './level4_3.js';
+import { level4_4 } from './level4_4.js';
+import { level4_5 } from './level4_5.js';
+import { level4_6 } from './level4_6.js';
+import { level4_7 } from './level4_7.js';
+import { level4_8 } from './level4_8.js';
+import { level4_9 } from './level4_9.js';
+import { level4_10 } from './level4_10.js';
+
 import { level5 } from './level5.js';
 
 export const WORLD1_LEVELS = [
@@ -73,17 +83,31 @@ export const WORLD3_LEVELS = [
   level3_10
 ];
 
+export const WORLD4_LEVELS = [
+  level4,
+  level4_2,
+  level4_3,
+  level4_4,
+  level4_5,
+  level4_6,
+  level4_7,
+  level4_8,
+  level4_9,
+  level4_10
+];
+
 export const LEVELS = [
   ...WORLD1_LEVELS,
   ...WORLD2_LEVELS,
   ...WORLD3_LEVELS,
-  level4,
+  ...WORLD4_LEVELS,
   level5
 ];
 
 const W2_START = WORLD1_LEVELS.length;
 const W3_START = W2_START + WORLD2_LEVELS.length;
 const W4_START = W3_START + WORLD3_LEVELS.length;
+const W5_START = W4_START + WORLD4_LEVELS.length;
 
 export const WORLDS = [
   {
@@ -111,13 +135,13 @@ export const WORLDS = [
     worldNumber: 4,
     name: level4.name,
     startLevelIndex: W4_START,
-    levelCount: 1,
+    levelCount: WORLD4_LEVELS.length,
     theme: level4.theme
   },
   {
     worldNumber: 5,
     name: level5.name,
-    startLevelIndex: W4_START + 1,
+    startLevelIndex: W5_START,
     levelCount: 1,
     theme: level5.theme
   }
