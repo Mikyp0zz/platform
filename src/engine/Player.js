@@ -69,6 +69,16 @@ export class Player {
       grounded: true
     }));
 
+    // Spettro Dorato (Replay migliore run)
+    this.ghostFrames = null;
+    this.ghostEnabled = true;
+    this.ghostCursor = 0;
+    this.ghostWalkCycle = 0;
+    this.ghostTrailAcc = 0;
+    this._ghostPrevPos = new THREE.Vector3();
+    this._ghostNextPos = new THREE.Vector3();
+    this._ghostInterpPos = new THREE.Vector3();
+
     // Animazione & feedback
     this.walkCycle = 0;
     this.squash = new THREE.Vector3(1, 1, 1);
@@ -96,6 +106,7 @@ export class Player {
     this._buildMesh();
     this._buildDropShadow();
     this._buildEchoMesh();
+    this._buildGhostMesh();
     this.applySkins(this.equippedSkins);
   }
 
@@ -347,6 +358,262 @@ export class Player {
 
     this.echoRoot.visible = false;
     this.scene.add(this.echoRoot);
+  }
+
+  _buildGhostMesh() {
+    this.ghostRoot = new THREE.Group();
+    this.ghostVisual = new THREE.Group();
+    this.ghostRoot.add(this.ghostVisual);
+
+    // Aspetto interamente dorato e semitrasparente
+    this.ghostGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xffd54f,
+      emissive: 0xff9f1c,
+      emissiveIntensity: 0.9,
+      metalness: 0.75,
+      roughness: 0.22,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false
+    });
+
+    this.ghostGoldLimbMat = new THREE.MeshStandardMaterial({
+      color: 0xf4b41a,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.75,
+      metalness: 0.7,
+      roughness: 0.28,
+      transparent: true,
+      opacity: 0.54,
+      depthWrite: false
+    });
+
+    this.ghostBrightGoldMat = new THREE.MeshBasicMaterial({
+      color: 0xfff3b0,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false
+    });
+
+    // Torso
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.62, 12), this.ghostGoldMat);
+    torso.position.y = 0.72;
+    this.ghostVisual.add(torso);
+
+    // Collarino
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.055, 8, 16), this.ghostBrightGoldMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = 1.02;
+    this.ghostVisual.add(collar);
+
+    // Nucleo pettorale
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), this.ghostBrightGoldMat);
+    core.position.set(0, 0.78, 0.27);
+    this.ghostVisual.add(core);
+
+    // Zaino propulsore
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 0.18), this.ghostGoldLimbMat);
+    pack.position.set(0, 0.78, -0.26);
+    this.ghostVisual.add(pack);
+
+    // Testa
+    const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), this.ghostGoldMat);
+    headMesh.position.y = 1.24;
+    this.ghostVisual.add(headMesh);
+
+    // Visiera luminosa
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.16), this.ghostBrightGoldMat);
+    visor.position.set(0, 1.26, 0.17);
+    this.ghostVisual.add(visor);
+
+    // Cresta sull'elmo
+    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.28), this.ghostBrightGoldMat);
+    crest.position.set(0, 1.44, -0.02);
+    this.ghostVisual.add(crest);
+
+    // Braccia
+    const armGeo = new THREE.CapsuleGeometry(0.075, 0.3, 6, 8);
+    this.ghostLeftArm = new THREE.Group();
+    this.ghostLeftArm.position.set(-0.33, 0.95, 0);
+    const lArmMesh = new THREE.Mesh(armGeo, this.ghostGoldLimbMat);
+    lArmMesh.position.y = -0.18;
+    this.ghostLeftArm.add(lArmMesh);
+    this.ghostVisual.add(this.ghostLeftArm);
+
+    this.ghostRightArm = new THREE.Group();
+    this.ghostRightArm.position.set(0.33, 0.95, 0);
+    const rArmMesh = new THREE.Mesh(armGeo, this.ghostGoldLimbMat);
+    rArmMesh.position.y = -0.18;
+    this.ghostRightArm.add(rArmMesh);
+    this.ghostVisual.add(this.ghostRightArm);
+
+    // Gambe
+    const legGeo = new THREE.CapsuleGeometry(0.09, 0.28, 6, 8);
+    this.ghostLeftLeg = new THREE.Group();
+    this.ghostLeftLeg.position.set(-0.14, 0.44, 0);
+    const lLegMesh = new THREE.Mesh(legGeo, this.ghostGoldLimbMat);
+    lLegMesh.position.y = -0.22;
+    this.ghostLeftLeg.add(lLegMesh);
+    this.ghostVisual.add(this.ghostLeftLeg);
+
+    this.ghostRightLeg = new THREE.Group();
+    this.ghostRightLeg.position.set(0.14, 0.44, 0);
+    const rLegMesh = new THREE.Mesh(legGeo, this.ghostGoldLimbMat);
+    rLegMesh.position.y = -0.22;
+    this.ghostRightLeg.add(rLegMesh);
+    this.ghostVisual.add(this.ghostRightLeg);
+
+    // Anello dorato ai piedi
+    const ringGeo = new THREE.RingGeometry(0.34, 0.52, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+    this.ghostRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffca4b,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const ring = new THREE.Mesh(ringGeo, this.ghostRingMat);
+    ring.position.y = 0.03;
+    this.ghostRoot.add(ring);
+
+    this.ghostRoot.visible = false;
+    this.scene.add(this.ghostRoot);
+  }
+
+  setGhostPlayback(frames, enabled = this.ghostEnabled) {
+    this.ghostFrames = Array.isArray(frames) && frames.length > 0 ? frames : null;
+    this.ghostEnabled = Boolean(enabled);
+    this.ghostCursor = 0;
+    this.ghostWalkCycle = 0;
+    this.ghostTrailAcc = 0;
+
+    if (this.ghostFrames && this.ghostEnabled) {
+      const f0 = this.ghostFrames[0];
+      this.ghostRoot.position.set(f0.x, f0.y, f0.z);
+      this.ghostVisual.rotation.set(0, f0.yaw, 0);
+      this.ghostRoot.visible = true;
+    } else if (this.ghostRoot) {
+      this.ghostRoot.visible = false;
+    }
+  }
+
+  resetGhostPlayback(enabled = this.ghostEnabled) {
+    this.setGhostPlayback(this.ghostFrames, enabled);
+  }
+
+  setGhostEnabled(enabled) {
+    this.ghostEnabled = Boolean(enabled);
+    if (!this.ghostRoot) return;
+    this.ghostRoot.visible = Boolean(this.ghostEnabled && this.ghostFrames && this.ghostFrames.length > 0);
+  }
+
+  clearGhost() {
+    this.ghostFrames = null;
+    this.ghostCursor = 0;
+    if (this.ghostRoot) this.ghostRoot.visible = false;
+  }
+
+  updateGhost(dt, levelTime, particles) {
+    if (!this.ghostRoot) return;
+    if (!this.ghostEnabled || !this.ghostFrames || this.ghostFrames.length === 0) {
+      this.ghostRoot.visible = false;
+      return;
+    }
+
+    this.ghostRoot.visible = true;
+    const frames = this.ghostFrames;
+    const lastIdx = frames.length - 1;
+
+    if (this.ghostCursor > lastIdx || (this.ghostCursor > 0 && frames[this.ghostCursor].t > levelTime)) {
+      this.ghostCursor = 0;
+    }
+    while (this.ghostCursor < lastIdx - 1 && frames[this.ghostCursor + 1].t <= levelTime) {
+      this.ghostCursor++;
+    }
+
+    const prev = frames[this.ghostCursor];
+    const next = frames[Math.min(lastIdx, this.ghostCursor + 1)];
+    const finished = levelTime >= frames[lastIdx].t;
+
+    let hSpeed = 0;
+    let activeFrame = prev;
+
+    if (!finished && next.t > prev.t) {
+      const span = next.t - prev.t;
+      const alpha = THREE.MathUtils.clamp((levelTime - prev.t) / span, 0, 1);
+
+      this._ghostPrevPos.set(prev.x, prev.y, prev.z);
+      this._ghostNextPos.set(next.x, next.y, next.z);
+      this._ghostInterpPos.lerpVectors(this._ghostPrevPos, this._ghostNextPos, alpha);
+      this.ghostRoot.position.copy(this._ghostInterpPos);
+
+      let yawDiff = next.yaw - prev.yaw;
+      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+      this.ghostVisual.rotation.y = prev.yaw + yawDiff * alpha;
+
+      hSpeed = Math.hypot(next.x - prev.x, next.z - prev.z) / span;
+      activeFrame = alpha < 0.5 ? prev : next;
+    } else {
+      const last = frames[lastIdx];
+      this.ghostRoot.position.set(last.x, last.y, last.z);
+      this.ghostVisual.rotation.y = last.yaw;
+      activeFrame = last;
+    }
+
+    // Animazione arti fluida coerente con velocità e stato
+    const grounded = Boolean(activeFrame.grounded);
+    const dashing = Boolean(activeFrame.dashing);
+    const pounding = Boolean(activeFrame.pounding);
+
+    const targetLean = dashing ? 0.35 : (!finished ? Math.min(0.18, hSpeed * 0.015) : 0);
+    this.ghostVisual.rotation.x = THREE.MathUtils.lerp(
+      this.ghostVisual.rotation.x,
+      pounding ? 0 : targetLean,
+      Math.min(1, dt * 12)
+    );
+
+    if (dashing) {
+      this.ghostLeftLeg.rotation.x = THREE.MathUtils.lerp(this.ghostLeftLeg.rotation.x, 0.45, dt * 14);
+      this.ghostRightLeg.rotation.x = THREE.MathUtils.lerp(this.ghostRightLeg.rotation.x, -0.35, dt * 14);
+      this.ghostLeftArm.rotation.x = THREE.MathUtils.lerp(this.ghostLeftArm.rotation.x, 0.85, dt * 14);
+      this.ghostRightArm.rotation.x = THREE.MathUtils.lerp(this.ghostRightArm.rotation.x, 0.85, dt * 14);
+      this.ghostVisual.position.y = 0;
+
+      this.ghostTrailAcc += dt;
+      if (particles && this.ghostTrailAcc >= 0.045) {
+        this.ghostTrailAcc = 0;
+        particles.spawnTrail(this.ghostRoot.position, 0xffca4b);
+      }
+    } else if (grounded && hSpeed > 0.6 && !finished) {
+      this.ghostWalkCycle += dt * hSpeed * 1.45;
+      const swing = Math.sin(this.ghostWalkCycle) * 0.72;
+      this.ghostLeftLeg.rotation.x = swing;
+      this.ghostRightLeg.rotation.x = -swing;
+      this.ghostLeftArm.rotation.x = -swing * 0.85;
+      this.ghostRightArm.rotation.x = swing * 0.85;
+      this.ghostVisual.position.y = Math.abs(Math.sin(this.ghostWalkCycle)) * 0.07;
+    } else if (!grounded && !finished) {
+      this.ghostLeftLeg.rotation.x = THREE.MathUtils.lerp(this.ghostLeftLeg.rotation.x, 0.35, dt * 10);
+      this.ghostRightLeg.rotation.x = THREE.MathUtils.lerp(this.ghostRightLeg.rotation.x, -0.35, dt * 10);
+      this.ghostLeftArm.rotation.x = THREE.MathUtils.lerp(this.ghostLeftArm.rotation.x, -2.2, dt * 8);
+      this.ghostRightArm.rotation.x = THREE.MathUtils.lerp(this.ghostRightArm.rotation.x, -2.2, dt * 8);
+      this.ghostVisual.position.y = 0;
+    } else {
+      const idle = Math.sin(performance.now() * 0.004) * 0.04;
+      this.ghostLeftLeg.rotation.x = THREE.MathUtils.lerp(this.ghostLeftLeg.rotation.x, 0, dt * 12);
+      this.ghostRightLeg.rotation.x = THREE.MathUtils.lerp(this.ghostRightLeg.rotation.x, 0, dt * 12);
+      this.ghostLeftArm.rotation.x = THREE.MathUtils.lerp(this.ghostLeftArm.rotation.x, idle, dt * 10);
+      this.ghostRightArm.rotation.x = THREE.MathUtils.lerp(this.ghostRightArm.rotation.x, -idle, dt * 10);
+      this.ghostVisual.position.y = 0;
+    }
+
+    // Leggera pulsazione aurea
+    const pulse = 0.54 + Math.sin(performance.now() * 0.006) * 0.06;
+    this.ghostGoldMat.opacity = pulse;
+    this.ghostGoldLimbMat.opacity = pulse - 0.02;
+    this.ghostRingMat.opacity = grounded ? 0.55 : 0.25;
   }
 
   _updateEchoVisuals(dt, walkCycle, grounded) {

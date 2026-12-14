@@ -18,6 +18,11 @@ import {
 
 const STORAGE_KEY = 'aetheria_level_progress_v1';
 const SKINS_STORAGE_KEY = 'aetheria_skins_v1';
+const GHOSTS_STORAGE_KEY = 'aetheria_best_ghosts_v1';
+const GHOST_ENABLED_KEY = 'aetheria_ghost_enabled_v1';
+
+const GHOST_SAMPLE_INTERVAL = 0.05; // 20 Hz -> fluido e leggerissimo nello storage
+const GHOST_MAX_FRAMES = 12000; // Limite di sicurezza (10 minuti)
 
 const SKIN_CATEGORIES = [
   { key: 'character', label: 'Personaggio', list: CHARACTER_SKINS },
@@ -37,13 +42,13 @@ const MUTATORS = {
     id: 'hardcore',
     label: '💀 SENZA CHECKPOINT',
     badge: '💀 SENZA CHECKPOINT',
-    desc: 'Tutti i checkpoint sono sigillati: ogni errore riporta all\'inizio del livello.'
+    desc: 'Tutti i checkpoint sono sigillati: ogni errore riporta all inizio del livello.'
   },
   echo: {
     id: 'echo',
     label: '👻 ECO DEL CREPUSCOLO',
     badge: '👻 ECO DEL CREPUSCOLO',
-    desc: 'Un\'ombra oscura ripercorre ogni tuo passo con 1.45s di ritardo e ti elimina al contatto.'
+    desc: 'Un ombra oscura ripercorre ogni tuo passo con 1.45s di ritardo e ti elimina al contatto.'
   },
   ice: {
     id: 'ice',
@@ -75,6 +80,12 @@ export class Game {
     this.levelDeaths = 0;
     this.savedProgress = this._loadProgress();
     this.equippedSkins = this._loadSkins();
+    this.savedGhosts = this._loadGhosts();
+    this.ghostEnabled = this._loadGhostEnabled();
+
+    // Buffer di registrazione della run corrente
+    this.ghostRecordBuffer = [];
+    this._lastGhostSampleTime = -Infinity;
 
     this.levelGemsRecord = this.levels.map((_, idx) => {
       const key = this._getLevelKey(idx);
@@ -107,6 +118,7 @@ export class Game {
     this.particles = new ParticleSystem(this.scene);
     this.player = new Player(this.scene);
     this.player.applySkins(this.equippedSkins);
+    this.player.setGhostEnabled(this.ghostEnabled);
     this.player.onFall = () => {
       if (this.state === 'PLAYING') {
         this.levelDeaths++;
@@ -152,6 +164,12 @@ export class Game {
     return lvl?.id || `level-${levelIndex + 1}`;
   }
 
+  _getGhostCategoryKey(levelIndex, mutator = this.activeMutator) {
+    const levelKey = this._getLevelKey(levelIndex);
+    const mutKey = mutator || 'none';
+    return `${levelKey}__${mutKey}`;
+  }
+
   _loadProgress() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -184,6 +202,121 @@ export class Game {
     }
   }
 
+  _loadGhosts() {
+    try {
+      const raw = localStorage.getItem(GHOSTS_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  _persistGhosts() {
+    try {
+      localStorage.setItem(GHOSTS_STORAGE_KEY, JSON.stringify(this.savedGhosts));
+    } catch (err) {
+      console.warn('Impossibile salvare il replay dello spettro nel localStorage:', err);
+    }
+  }
+
+  _loadGhostEnabled() {
+    try {
+      const raw = localStorage.getItem(GHOST_ENABLED_KEY);
+      if (raw === null) return true; // Acceso di default
+      return raw === '1' || raw === 'true';
+    } catch {
+      return true;
+    }
+  }
+
+  _saveGhostEnabled() {
+    try {
+      localStorage.setItem(GHOST_ENABLED_KEY, this.ghostEnabled ? '1' : '0');
+    } catch {
+      // Ignora errori storage
+    }
+  }
+
+  _hasSavedGhost(levelIndex, mutator = this.activeMutator) {
+    const catKey = this._getGhostCategoryKey(levelIndex, mutator);
+    const entry = this.savedGhosts[catKey];
+    return Boolean(entry && Array.isArray(entry.data) && entry.data.length >= 6);
+  }
+
+  _saveBestGhost(levelIndex, mutator, completionTime, rawFrames) {
+    if (!Array.isArray(rawFrames) || rawFrames.length === 0) return;
+
+    const catKey = this._getGhostCategoryKey(levelIndex, mutator);
+
+    // Sovrascrive (eliminando il precedente) il replay migliore per questa categoria
+    delete this.savedGhosts[catKey];
+    this.savedGhosts[catKey] = {
+      v: 1,
+      time: Math.round(completionTime * 1000) / 1000,
+      data: rawFrames.slice()
+    };
+
+    this._persistGhosts();
+  }
+
+  _loadGhostFramesForPlayback(levelIndex, mutator = this.activeMutator) {
+    const catKey = this._getGhostCategoryKey(levelIndex, mutator);
+    const entry = this.savedGhosts[catKey];
+    if (!entry || !Array.isArray(entry.data) || entry.data.length < 6) {
+      return null;
+    }
+
+    const d = entry.data;
+    const frames = [];
+    for (let i = 0; i + 5 < d.length; i += 6) {
+      const flags = d[i + 5] | 0;
+      frames.push({
+        t: d[i],
+        x: d[i + 1],
+        y: d[i + 2],
+        z: d[i + 3],
+        yaw: d[i + 4],
+        grounded: (flags & 1) !== 0,
+        dashing: (flags & 2) !== 0,
+        pounding: (flags & 4) !== 0
+      });
+    }
+    return frames;
+  }
+
+  _startGhostRecording() {
+    this.ghostRecordBuffer = [];
+    this._lastGhostSampleTime = -Infinity;
+    this._sampleGhostFrame(true);
+  }
+
+  _sampleGhostFrame(force = false) {
+    if (!force) {
+      if (this.levelTime - this._lastGhostSampleTime < GHOST_SAMPLE_INTERVAL) return;
+      if (this.ghostRecordBuffer.length >= GHOST_MAX_FRAMES * 6) return;
+    }
+
+    this._lastGhostSampleTime = this.levelTime;
+    const t = Math.round(this.levelTime * 100) / 100;
+    const x = Math.round(this.player.pos.x * 100) / 100;
+    const y = Math.round(this.player.pos.y * 100) / 100;
+    const z = Math.round(this.player.pos.z * 100) / 100;
+    const yaw = Math.round(this.player.facingYaw * 100) / 100;
+    const flags =
+      (this.player.grounded ? 1 : 0) |
+      (this.player.dashTimer > 0 ? 2 : 0) |
+      (this.player.isPounding ? 4 : 0);
+
+    this.ghostRecordBuffer.push(t, x, y, z, yaw, flags);
+  }
+
+  _prepareGhostForLevel(levelIndex, mutator = this.activeMutator) {
+    const frames = this._loadGhostFramesForPlayback(levelIndex, mutator);
+    this.player.setGhostPlayback(frames, this.ghostEnabled);
+  }
+
   _getMutatorRecord(levelIndex, mutator = this.activeMutator) {
     const key = this._getLevelKey(levelIndex);
     const entry = this.savedProgress[key];
@@ -204,18 +337,23 @@ export class Game {
     const hasPrevTime = typeof prev.bestTime === 'number' && prev.bestTime > 0;
     let bestTime = completionTime;
     let bestTimeDeaths = deaths;
+    let isNewBestTime = false;
 
     if (hasPrevTime) {
       if (completionTime < prev.bestTime) {
         bestTime = completionTime;
         bestTimeDeaths = deaths;
+        isNewBestTime = true;
       } else if (completionTime === prev.bestTime) {
         bestTime = prev.bestTime;
         bestTimeDeaths = Math.min(prev.bestTimeDeaths ?? deaths, deaths);
+        isNewBestTime = deaths <= (prev.bestTimeDeaths ?? deaths);
       } else {
         bestTime = prev.bestTime;
         bestTimeDeaths = prev.bestTimeDeaths ?? 0;
       }
+    } else {
+      isNewBestTime = true;
     }
 
     const updatedRecord = {
@@ -247,7 +385,7 @@ export class Game {
       console.warn('Impossibile salvare i progressi nel localStorage:', err);
     }
 
-    return updatedRecord;
+    return { updatedRecord, isNewBestTime };
   }
 
   _initThree() {
@@ -350,6 +488,7 @@ export class Game {
       skinActiveTitle: document.getElementById('skin-active-title'),
       skinActiveDesc: document.getElementById('skin-active-desc'),
       pause: document.getElementById('pause-overlay'),
+      btnToggleGhost: document.getElementById('btn-toggle-ghost'),
       btnTogglePauseUI: document.getElementById('btn-toggle-pause-ui'),
       btnRestorePauseUI: document.getElementById('btn-restore-pause-ui'),
       victory: document.getElementById('victory-overlay'),
@@ -445,6 +584,8 @@ export class Game {
       this._updateDeathsHUD();
       this.player.setMutator(this.activeMutator);
       this.levelManager.loadLevel(this.levelManager.currentIndex, this.player, this.activeMutator);
+      this._startGhostRecording();
+      this.player.resetGhostPlayback(this.ghostEnabled);
       this.camYaw = 0;
       this.camPitch = 0.34;
       this._snapCameraToPlayer();
@@ -454,6 +595,16 @@ export class Game {
 
     document.getElementById('btn-pause-level-select')?.addEventListener('click', () => {
       this.showMenu(true);
+    });
+
+    this.ui.btnToggleGhost?.addEventListener('click', () => {
+      this.ghostEnabled = !this.ghostEnabled;
+      this._saveGhostEnabled();
+      this._syncGhostToggleUI();
+      this.player.setGhostEnabled(this.ghostEnabled);
+      if (this.ghostEnabled && this.player.ghostFrames) {
+        this.player.updateGhost(0, this.levelTime, null);
+      }
     });
 
     this.ui.btnTogglePauseUI?.addEventListener('click', () => {
@@ -490,6 +641,15 @@ export class Game {
 
     this._syncMenuSelection(0);
     this._syncMutatorUI();
+    this._syncGhostToggleUI();
+  }
+
+  _syncGhostToggleUI() {
+    if (this.ui.btnToggleGhost) {
+      this.ui.btnToggleGhost.textContent = this.ghostEnabled
+        ? 'SPETTRO RECORD: ATTIVO'
+        : 'SPETTRO RECORD: DISATTIVO';
+    }
   }
 
   _buildMutatorsBar() {
@@ -931,6 +1091,9 @@ export class Game {
     this.particles.clear();
     this.player.setMutator(this.activeMutator);
     this.levelManager.loadLevel(levelIndex, this.player, this.activeMutator);
+    this._startGhostRecording();
+    this._prepareGhostForLevel(levelIndex, this.activeMutator);
+
     this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.camYaw = 0;
@@ -964,6 +1127,7 @@ export class Game {
   pauseGame() {
     this.state = 'PAUSED';
     this.togglePauseUI(true);
+    this._syncGhostToggleUI();
     this.ui.pause?.classList.add('active');
     this.input.exitLock();
   }
@@ -991,6 +1155,7 @@ export class Game {
     this.player.root.visible = false;
     this.player.dropShadow.visible = false;
     if (this.player.echoRoot) this.player.echoRoot.visible = false;
+    if (this.player.ghostRoot) this.player.ghostRoot.visible = false;
     this.worldMap.setVisible(true);
 
     const currentLvlIdx = this.levelManager.currentIndex;
@@ -1018,6 +1183,7 @@ export class Game {
   showVictory() {
     this.state = 'VICTORY';
     this.input.exitLock();
+    this.player.clearGhost();
     this.ui.hud?.classList.remove('visible');
     this.ui.victory?.classList.add('active');
 
@@ -1199,7 +1365,7 @@ export class Game {
         this.player.respawn(this.particles, this.audio, false, true);
         this.showToast(
           this.activeMutator === 'hardcore'
-            ? 'SENZA CHECKPOINT: RITORNO ALL\'INIZIO'
+            ? 'SENZA CHECKPOINT: RITORNO ALL INIZIO'
             : 'RESPAWN AL CHECKPOINT'
         );
       }
@@ -1217,6 +1383,10 @@ export class Game {
         }
       );
 
+      // Campionamento della run corrente e aggiornamento dello Spettro Dorato
+      this._sampleGhostFrame(false);
+      this.player.updateGhost(dt, this.levelTime, this.particles);
+
       this.levelManager.checkInteractables(this.player, this.particles, this.audio, {
         onGemCollected: (count, total) => {
           this.ui.gems.textContent = `${count} / ${total}`;
@@ -1231,11 +1401,25 @@ export class Game {
           const idx = this.levelManager.currentIndex;
           const collected = this.levelManager.collectedGems;
 
+          // Registra il fotogramma esatto di arrivo al portale
+          this._sampleGhostFrame(true);
+
           // Salva nel localStorage completamento, gemme, best time e cadute per il mutatore attivo
           if (this.activeMutator === 'none') {
             this.levelGemsRecord[idx] = Math.max(this.levelGemsRecord[idx], collected);
           }
-          this._saveLevelCompletion(idx, collected, this.levelTime, this.levelDeaths, this.activeMutator);
+          const { isNewBestTime } = this._saveLevelCompletion(
+            idx,
+            collected,
+            this.levelTime,
+            this.levelDeaths,
+            this.activeMutator
+          );
+
+          // Sovrascrive il replay migliore della categoria se è un nuovo record (o se non esisteva ancora)
+          if (isNewBestTime || !this._hasSavedGhost(idx, this.activeMutator)) {
+            this._saveBestGhost(idx, this.activeMutator, this.levelTime, this.ghostRecordBuffer);
+          }
 
           if (idx + 1 < this.levels.length) {
             this.particles.clear();
@@ -1243,6 +1427,8 @@ export class Game {
             this.levelDeaths = 0;
             this.player.setMutator(this.activeMutator);
             this.levelManager.loadLevel(idx + 1, this.player, this.activeMutator);
+            this._startGhostRecording();
+            this._prepareGhostForLevel(idx + 1, this.activeMutator);
             this.camYaw = 0;
             this.camPitch = 0.34;
             this._snapCameraToPlayer();

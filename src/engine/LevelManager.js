@@ -442,7 +442,7 @@ export class LevelManager {
 
     // 3c. Eco del Crepuscolo (attivo anche globalmente con mutatore 'echo')
     if (this.activeMutator === 'echo') {
-      this.shadowEchoConfig = { enabled: true, delay: 1.45 };
+      this.shadowEchoConfig = { enabled: true, delay: 0.5 };
     } else {
       this.shadowEchoConfig = cfg.shadowEcho
         ? (typeof cfg.shadowEcho === 'object' ? cfg.shadowEcho : { enabled: true, delay: 0.4 })
