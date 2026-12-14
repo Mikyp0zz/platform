@@ -25,6 +25,7 @@ export class LevelManager {
     this.scene.add(this.group);
 
     this.currentIndex = 0;
+    this.activeMutator = 'none';
     this.killY = -12;
     this.time = 0;
 
@@ -59,9 +60,10 @@ export class LevelManager {
     this.levels = levels;
   }
 
-  loadLevel(levelOrIndex, player) {
+  loadLevel(levelOrIndex, player, mutator = 'none') {
     this._clear();
     this.time = 0;
+    this.activeMutator = mutator || 'none';
 
     let cfg;
     if (typeof levelOrIndex === 'number') {
@@ -125,7 +127,8 @@ export class LevelManager {
       base.receiveShadow = true;
       platGroup.add(base);
 
-      const surface = p.surface || 'normal';
+      // Se il mutatore 'ice' è attivo, tutte le piattaforme diventano ghiacciate
+      const surface = this.activeMutator === 'ice' ? 'ice' : (p.surface || 'normal');
       const capHeight = surface === 'snow' ? 0.34 : 0.22;
       const capMat =
         surface === 'ice'
@@ -437,10 +440,14 @@ export class LevelManager {
       });
     }
 
-    // 3c. Eco del Crepuscolo
-    this.shadowEchoConfig = cfg.shadowEcho
-      ? (typeof cfg.shadowEcho === 'object' ? cfg.shadowEcho : { enabled: true, delay: 0.4 })
-      : null;
+    // 3c. Eco del Crepuscolo (attivo anche globalmente con mutatore 'echo')
+    if (this.activeMutator === 'echo') {
+      this.shadowEchoConfig = { enabled: true, delay: 1.45 };
+    } else {
+      this.shadowEchoConfig = cfg.shadowEcho
+        ? (typeof cfg.shadowEcho === 'object' ? cfg.shadowEcho : { enabled: true, delay: 0.4 })
+        : null;
+    }
     this.shadowEchoZones = cfg.shadowEchoZones ?? [];
 
     // 3d. Varchi d'Ombra
@@ -552,7 +559,7 @@ export class LevelManager {
           basePos: new THREE.Vector3(x, centerY, z),
           size: new THREE.Vector3(w, h, d),
           move: ep.move || null,
-          surface: 'normal',
+          surface: this.activeMutator === 'ice' ? 'ice' : 'normal',
           disabled: false,
           delta: new THREE.Vector3(),
           box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
@@ -657,7 +664,6 @@ export class LevelManager {
         const udGroup = new THREE.Group();
         udGroup.position.set(x, baseY, z);
 
-        // Runa base
         const baseRing = new THREE.Mesh(
           new THREE.TorusGeometry(radius * 0.88, 0.08, 8, 28),
           baseRingMat
@@ -666,7 +672,6 @@ export class LevelManager {
         baseRing.position.y = 0.08;
         udGroup.add(baseRing);
 
-        // Colonna traslucida di vento dorato
         const colMat = new THREE.MeshBasicMaterial({
           color: 0xffe89e,
           transparent: true,
@@ -682,7 +687,6 @@ export class LevelManager {
         column.position.y = height * 0.5;
         udGroup.add(column);
 
-        // Anelli ascendenti animati
         const windRings = [];
         for (let r = 0; r < 4; r++) {
           const rMat = new THREE.MeshBasicMaterial({
@@ -739,7 +743,6 @@ export class LevelManager {
 
         const ringGroup = new THREE.Group();
         ringGroup.position.set(x, y, z);
-        // Orienta l'asse +Z locale dell'anello lungo la direzione di lancio `dir`
         ringGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
 
         const outerTorus = new THREE.Mesh(
@@ -754,7 +757,6 @@ export class LevelManager {
         );
         ringGroup.add(innerTorus);
 
-        // Ali direzionali e punte che indicano la traiettoria di spinta
         const finGeo = new THREE.ConeGeometry(0.24, 0.85, 4);
         finGeo.rotateX(Math.PI / 2);
         const finPositions = [
@@ -769,7 +771,6 @@ export class LevelManager {
           ringGroup.add(fin);
         });
 
-        // Velo interno traslucido
         const portalDisc = new THREE.Mesh(
           new THREE.CircleGeometry(radius * 0.74, 24),
           new THREE.MeshBasicMaterial({
@@ -831,7 +832,6 @@ export class LevelManager {
         base.receiveShadow = true;
         bridgeGroup.add(base);
 
-        // Cornice eterea per rendere leggibile il ponte anche quando è spento
         const edges = new THREE.LineSegments(
           new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)),
           borderMat
@@ -845,7 +845,7 @@ export class LevelManager {
           basePos: new THREE.Vector3(x, centerY, z),
           size: new THREE.Vector3(w, h, d),
           move: lb.move || null,
-          surface: 'normal',
+          surface: this.activeMutator === 'ice' ? 'ice' : 'normal',
           disabled: true,
           delta: new THREE.Vector3(),
           box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
@@ -887,7 +887,6 @@ export class LevelManager {
         const prismGroup = new THREE.Group();
         prismGroup.position.set(x, y, z);
 
-        // Base ornamentale del prisma
         const basePedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.82, 1.3, 8), pedMat);
         basePedestal.position.y = -0.9;
         basePedestal.castShadow = true;
@@ -897,7 +896,6 @@ export class LevelManager {
         haloRing.rotation.x = Math.PI / 2;
         prismGroup.add(haloRing);
 
-        // Cristallo prismatico rotante
         const crystalMat = new THREE.MeshStandardMaterial({
           color: 0xfff3b0,
           emissive: 0xffca3a,
@@ -909,7 +907,6 @@ export class LevelManager {
         crystal.scale.set(0.85, 1.35, 0.85);
         prismGroup.add(crystal);
 
-        // Fascio di luce solare rifratta
         const beamPivot = new THREE.Group();
         beamPivot.rotation.y = yaw;
 
@@ -943,7 +940,6 @@ export class LevelManager {
 
         this.group.add(prismGroup);
 
-        // Altare interattivo opzionale per ruotare il prisma di 90° con Schianto o Dash
         let altar = null;
         if (cp.altarPos) {
           const [ax, ay, az] = cp.altarPos;
@@ -1015,7 +1011,6 @@ export class LevelManager {
         const colGroup = new THREE.Group();
         colGroup.position.set(bx, by, bz);
 
-        // Cerchio di preavviso sul pavimento del tempio
         const outerFloorRing = new THREE.Mesh(
           new THREE.RingGeometry(radius * 0.88, radius * 1.02, 32),
           new THREE.MeshBasicMaterial({
@@ -1044,7 +1039,6 @@ export class LevelManager {
         innerShrinkRing.position.y = 0.06;
         colGroup.add(innerShrinkRing);
 
-        // Sottile raggio guida in fase di preavviso
         const guideRay = new THREE.Mesh(
           new THREE.CylinderGeometry(0.14, 0.14, height, 12, 1, true),
           new THREE.MeshBasicMaterial({
@@ -1059,7 +1053,6 @@ export class LevelManager {
         guideRay.visible = false;
         colGroup.add(guideRay);
 
-        // Colonna solare concentrata attiva
         const pillarGroup = new THREE.Group();
         pillarGroup.visible = continuous;
 
@@ -1135,7 +1128,6 @@ export class LevelManager {
         const bellFrame = new THREE.Group();
         bellFrame.position.set(bx, by, bz);
 
-        // Arcata sospesa sopra la campana
         const topBeam = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.28, 0.42), archMat);
         topBeam.position.y = 1.15;
         topBeam.castShadow = true;
@@ -1149,7 +1141,6 @@ export class LevelManager {
         sidePillarR.position.x = 1.05;
         bellFrame.add(sidePillarR);
 
-        // Corpo della campana oscillante
         const bellPivot = new THREE.Group();
         bellPivot.position.y = 0.95;
 
@@ -1174,7 +1165,6 @@ export class LevelManager {
 
         bellFrame.add(bellPivot);
 
-        // Runa bersaglio attorno alla campana
         const targetHalo = new THREE.Mesh(
           new THREE.TorusGeometry(1.18, 0.05, 8, 28),
           new THREE.MeshBasicMaterial({ color: 0x72efdd, transparent: true, opacity: 0.55 })
@@ -1184,7 +1174,6 @@ export class LevelManager {
 
         this.group.add(bellFrame);
 
-        // Piedistallo opzionale a terra (attivabile con Schianto)
         let pedestal = null;
         if (db.pedestalPos) {
           const [px, py, pz] = db.pedestalPos;
@@ -1213,7 +1202,6 @@ export class LevelManager {
           };
         }
 
-        // Gradini di luce pura associati alla campana
         const steps = (db.steps ?? []).map((st, sIdx) => {
           const [sw, sh, sd] = st.size ?? [3.2, 0.5, 3.0];
           const [sx, sTopY, sz] = st.pos;
@@ -1253,7 +1241,7 @@ export class LevelManager {
             basePos: new THREE.Vector3(sx, sCenterY, sz),
             size: new THREE.Vector3(sw, sh, sd),
             move: st.move || null,
-            surface: 'normal',
+            surface: this.activeMutator === 'ice' ? 'ice' : 'normal',
             disabled: true,
             delta: new THREE.Vector3(),
             box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
@@ -1313,7 +1301,8 @@ export class LevelManager {
     this.collectedGems = 0;
     this.totalGems = this.gems.length;
 
-    // 5. Checkpoint Intermedi
+    // 5. Checkpoint Intermedi (sigillati se mutatore 'hardcore' attivo)
+    const isHardcore = this.activeMutator === 'hardcore';
     checkpoints.forEach((cpPos) => {
       const [x, y, z] = cpPos;
       const cpGroup = new THREE.Group();
@@ -1336,9 +1325,9 @@ export class LevelManager {
       cpGroup.add(pillar);
 
       const crystalMat = new THREE.MeshStandardMaterial({
-        color: 0x8ea0c0,
-        emissive: 0x202a40,
-        emissiveIntensity: 0.6,
+        color: isHardcore ? 0x5c2330 : 0x8ea0c0,
+        emissive: isHardcore ? 0x3b0d18 : 0x202a40,
+        emissiveIntensity: isHardcore ? 0.45 : 0.6,
         roughness: 0.2,
         metalness: 0.5
       });
@@ -1352,7 +1341,8 @@ export class LevelManager {
         crystal,
         pos: new THREE.Vector3(x, y, z),
         spawnPos: new THREE.Vector3(x, y + 0.35, z),
-        activated: false
+        activated: false,
+        disabled: isHardcore
       });
     });
 
@@ -1500,7 +1490,6 @@ export class LevelManager {
       opacity: isDivine ? 0.72 : 0.55
     });
 
-    // Monoliti / Pilastri celesti fluttuanti
     const monolithCount = Math.min(48, Math.max(16, Math.round(spanZ / 8.5)));
     const stepZ = spanZ / monolithCount;
 
@@ -1532,7 +1521,6 @@ export class LevelManager {
       this.decorations.push({ mesh: monolith, baseY: y, phase: i * 0.8, amp: 0.6 + (i % 3) * 0.3 });
     }
 
-    // Nuvole geometriche stilizzate
     const cloudCount = isDivine
       ? Math.min(54, Math.max(20, Math.round(spanZ / 7.5)))
       : Math.min(36, Math.max(12, Math.round(spanZ / 11)));
@@ -1622,7 +1610,7 @@ export class LevelManager {
   update(dt, particles = null, player = null, audio = null) {
     this.time += dt;
 
-    // 1. Piattaforme mobili (include anche ponti eterei o gradini mobili)
+    // 1. Piattaforme mobili
     for (let i = 0; i < this.solids.length; i++) {
       const p = this.solids[i];
       if (!p.move) continue;
@@ -1989,17 +1977,14 @@ export class LevelManager {
         if (pCenter.distanceTo(sr.pos) <= sr.radius + 0.35) {
           const isDashing = player.dashTimer > 0;
 
-          // Calcola il momentum d'ingresso lungo la direzione dell'anello e la velocità totale
           const forwardMomentum = Math.max(0, player.vel.dot(sr.dir));
           const totalEntrySpeed = player.vel.length();
           const effectiveEntry = Math.max(forwardMomentum, totalEntrySpeed * 0.75);
 
-          // Bonus progressivo in base alla velocità con cui entri (corsa ~10.6, salto/caduta ~15, dash ~27.5)
           const momentumBonus = Math.min(4.8, Math.max(0, effectiveEntry - 7.5) * 0.24);
           const dashBonus = isDashing ? Math.min(2.2, (sr.dashMultiplier - 1) * 8.5) : 0;
           const launchSpeed = Math.min(24.0, sr.speed + momentumBonus + dashBonus);
 
-          // Ricarica istantanea di Dash e Doppio Salto a mezz'aria
           player.dashCooldown = 0;
           player.canDoubleJump = true;
           player.isPounding = false;
@@ -2017,7 +2002,6 @@ export class LevelManager {
             sr.dir.z * launchSpeed
           );
 
-          // Converte il Dash nella spinta dell'anello evitando il freno brusco 0.45x a fine dash
           if (isDashing) {
             player.dashTimer = 0;
             player.dashInvulnTimer = Math.max(player.dashInvulnTimer, 0.28);
@@ -2054,7 +2038,6 @@ export class LevelManager {
       } else if (cp.sweepRange !== 0) {
         cp.currentYaw = cp.baseYaw + Math.sin(this.time * cp.sweepSpeed + cp.phase) * cp.sweepRange;
       } else {
-        // Interpolazione morbida verso la rotazione a scatti di 90°
         let diff = cp.targetYaw - cp.currentYaw;
         cp.currentYaw += diff * Math.min(1, dt * 10);
       }
@@ -2069,7 +2052,6 @@ export class LevelManager {
         }
       }
 
-      // Attivazione rotazione 90° colpendo l'altare (Schianto o Dash) o il prisma (Dash)
       if (player && cp.altarCooldown <= 0) {
         const pCenter = new THREE.Vector3(player.pos.x, player.pos.y + 0.75, player.pos.z);
         const isDashing = player.dashTimer > 0;
@@ -2101,7 +2083,6 @@ export class LevelManager {
         }
       }
 
-      // Calcola segmento del raggio luminoso nello spazio XZ
       const dirX = Math.sin(cp.currentYaw);
       const dirZ = Math.cos(cp.currentYaw);
       activePrismRays.push({
@@ -2146,7 +2127,6 @@ export class LevelManager {
         lb.borderMat.color.setHex(0xffd166);
         lb.borderMat.opacity = 0.95;
       } else if (isSolid) {
-        // Breve sfarfallio prima di tornare etereo
         lb.bodyMat.emissiveIntensity = 1.4;
         lb.bodyMat.opacity = 0.52;
         lb.borderMat.opacity = 0.7;
@@ -2214,7 +2194,6 @@ export class LevelManager {
         }
       }
 
-      // Feedback scintille se il giocatore attraversa il fascio in Dash (invulnerabilità attiva)
       if (jc.isActive && player && player.dashInvulnTimer > 0 && particles) {
         const hDist = Math.hypot(player.pos.x - jc.pos.x, player.pos.z - jc.pos.z);
         if (hDist < jc.radius + player.radius && Math.random() < dt * 24) {
@@ -2242,12 +2221,10 @@ export class LevelManager {
         const isSlamming = player.justPounded || player.isPounding;
 
         let rung = false;
-        // Attivazione in volo con Dash colpendo la campana
         if (isDashing && pCenter.distanceTo(db.pos) <= 2.1) {
           rung = true;
           player.canDoubleJump = true;
         }
-        // Oppure attivazione con Schianto sul piedistallo sottostante
         if (!rung && db.pedestal && isSlamming) {
           const hDist = Math.hypot(player.pos.x - db.pedestal.pos.x, player.pos.z - db.pedestal.pos.z);
           const vDist = Math.abs(player.pos.y - db.pedestal.pos.y);
@@ -2319,7 +2296,7 @@ export class LevelManager {
     // 5. Checkpoint cristalli
     for (let i = 0; i < this.checkpoints.length; i++) {
       const cp = this.checkpoints[i];
-      cp.crystal.rotation.y += dt * (cp.activated ? 3.2 : 1.0);
+      cp.crystal.rotation.y += dt * (cp.activated ? 3.2 : (cp.disabled ? 0.2 : 1.0));
       cp.crystal.position.y = 2.55 + Math.sin(this.time * 2.5 + i) * 0.14;
     }
 
@@ -2342,7 +2319,6 @@ export class LevelManager {
     }
   }
 
-  // Distanza esatta punto-segmento 3D contro barre rotanti, crateri e Colonne di Giudizio Solare
   checkHazards(playerPos, playerRadius, playerHeight) {
     const px = playerPos.x;
     const py = playerPos.y + playerHeight * 0.48;
@@ -2449,7 +2425,7 @@ export class LevelManager {
 
     for (let i = 0; i < this.checkpoints.length; i++) {
       const cp = this.checkpoints[i];
-      if (cp.activated) continue;
+      if (cp.activated || cp.disabled) continue;
       if (player.pos.distanceTo(cp.pos) < 2.2) {
         cp.activated = true;
         cp.crystal.material.color.setHex(0x38e8ff);

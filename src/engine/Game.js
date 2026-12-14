@@ -7,26 +7,82 @@ import { ParticleSystem } from './ParticleSystem.js';
 import { Player } from './Player.js';
 import { LevelManager } from './LevelManager.js';
 import { WorldMap } from './WorldMap.js';
+import {
+  DEFAULT_EQUIPPED_SKINS,
+  CHARACTER_SKINS,
+  TRAIL_SKINS,
+  DOUBLE_JUMP_SKINS,
+  STOMP_SKINS,
+  getSkinById
+} from './Skins.js';
 
 const STORAGE_KEY = 'aetheria_level_progress_v1';
+const SKINS_STORAGE_KEY = 'aetheria_skins_v1';
+
+const SKIN_CATEGORIES = [
+  { key: 'character', label: 'Personaggio', list: CHARACTER_SKINS },
+  { key: 'trail', label: 'Scia', list: TRAIL_SKINS },
+  { key: 'doubleJump', label: 'Doppio Salto', list: DOUBLE_JUMP_SKINS },
+  { key: 'stomp', label: 'Schianto', list: STOMP_SKINS }
+];
+
+const MUTATORS = {
+  none: {
+    id: 'none',
+    label: 'STANDARD',
+    badge: '',
+    desc: 'Regole originali del livello • Salva nei record principali.'
+  },
+  hardcore: {
+    id: 'hardcore',
+    label: '💀 SENZA CHECKPOINT',
+    badge: '💀 SENZA CHECKPOINT',
+    desc: 'Tutti i checkpoint sono sigillati: ogni errore riporta all\'inizio del livello.'
+  },
+  echo: {
+    id: 'echo',
+    label: '👻 ECO DEL CREPUSCOLO',
+    badge: '👻 ECO DEL CREPUSCOLO',
+    desc: 'Un\'ombra oscura ripercorre ogni tuo passo con 1.45s di ritardo e ti elimina al contatto.'
+  },
+  ice: {
+    id: 'ice',
+    label: '❄️ GHIACCIO OVUNQUE',
+    badge: '❄️ GHIACCIO OVUNQUE',
+    desc: 'Tutte le piattaforme sono ricoperte di ghiaccio scivoloso ad alta velocità.'
+  },
+  lowGravity: {
+    id: 'lowGravity',
+    label: '🌙 GRAVITÀ LUNARE',
+    badge: '🌙 GRAVITÀ LUNARE',
+    desc: 'Gravità ridotta per salti fluttuanti e lunghe traiettorie aeree.'
+  }
+};
 
 export class Game {
   constructor(levels = LEVELS) {
     this.levels = levels;
     this.state = 'MENU'; // MENU | PLAYING | PAUSED | VICTORY
-    this.menuView = 'WORLDS'; // WORLDS | LEVELS
+    this.menuView = 'WORLDS'; // WORLDS | LEVELS | SKINS
     this.selectedWorldIndex = 0;
     this.selectedStageOffset = 0;
+    this.activeSkinCategory = 'character';
+    this.activeMutator = 'none';
+    this.pauseUiHidden = false;
 
     this.speedrunTime = 0;
     this.levelTime = 0;
+    this.levelDeaths = 0;
     this.savedProgress = this._loadProgress();
+    this.equippedSkins = this._loadSkins();
+
     this.levelGemsRecord = this.levels.map((_, idx) => {
       const key = this._getLevelKey(idx);
       return this.savedProgress[key]?.bestGems ?? 0;
     });
 
-    // Camera orbitale in gioco
+    // Camera orbitale in gioco e FOV dinamico
+    this.baseFov = 62;
     this.camYaw = 0;
     this.camPitch = 0.32;
     this.camDistance = 8.8;
@@ -38,6 +94,9 @@ export class Game {
     this._desiredLook = new THREE.Vector3();
     this._camDir = new THREE.Vector3();
     this._desiredPos = new THREE.Vector3();
+    this._previewForward = new THREE.Vector3();
+    this._previewRight = new THREE.Vector3();
+    this._previewUp = new THREE.Vector3();
 
     this.toastTimer = 0;
     this._lastLockLostTime = 0;
@@ -47,6 +106,14 @@ export class Game {
     this.input = new InputManager(this.renderer.domElement);
     this.particles = new ParticleSystem(this.scene);
     this.player = new Player(this.scene);
+    this.player.applySkins(this.equippedSkins);
+    this.player.onFall = () => {
+      if (this.state === 'PLAYING') {
+        this.levelDeaths++;
+        this._updateDeathsHUD();
+      }
+    };
+
     this.levelManager = new LevelManager(this.scene, this.sunLight, this.hemiLight, this.skyMat, this.levels);
 
     // Mappa 3D per la selezione mondi/livelli
@@ -96,20 +163,83 @@ export class Game {
     }
   }
 
-  _saveLevelCompletion(levelIndex, gemsCollected, completionTime) {
-    const key = this._getLevelKey(levelIndex);
-    const prev = this.savedProgress[key] || {};
+  _loadSkins() {
+    try {
+      const raw = localStorage.getItem(SKINS_STORAGE_KEY);
+      if (!raw) return { ...DEFAULT_EQUIPPED_SKINS };
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object'
+        ? { ...DEFAULT_EQUIPPED_SKINS, ...parsed }
+        : { ...DEFAULT_EQUIPPED_SKINS };
+    } catch {
+      return { ...DEFAULT_EQUIPPED_SKINS };
+    }
+  }
 
-    const updated = {
+  _saveSkins() {
+    try {
+      localStorage.setItem(SKINS_STORAGE_KEY, JSON.stringify(this.equippedSkins));
+    } catch (err) {
+      console.warn('Impossibile salvare le skin nel localStorage:', err);
+    }
+  }
+
+  _getMutatorRecord(levelIndex, mutator = this.activeMutator) {
+    const key = this._getLevelKey(levelIndex);
+    const entry = this.savedProgress[key];
+    if (!entry) return null;
+    if (!mutator || mutator === 'none') {
+      return entry;
+    }
+    return entry.mutators?.[mutator] || null;
+  }
+
+  _saveLevelCompletion(levelIndex, gemsCollected, completionTime, deaths = 0, mutator = this.activeMutator) {
+    const key = this._getLevelKey(levelIndex);
+    const rootEntry = this.savedProgress[key] || {};
+    const prev = (!mutator || mutator === 'none')
+      ? rootEntry
+      : (rootEntry.mutators?.[mutator] || {});
+
+    const hasPrevTime = typeof prev.bestTime === 'number' && prev.bestTime > 0;
+    let bestTime = completionTime;
+    let bestTimeDeaths = deaths;
+
+    if (hasPrevTime) {
+      if (completionTime < prev.bestTime) {
+        bestTime = completionTime;
+        bestTimeDeaths = deaths;
+      } else if (completionTime === prev.bestTime) {
+        bestTime = prev.bestTime;
+        bestTimeDeaths = Math.min(prev.bestTimeDeaths ?? deaths, deaths);
+      } else {
+        bestTime = prev.bestTime;
+        bestTimeDeaths = prev.bestTimeDeaths ?? 0;
+      }
+    }
+
+    const updatedRecord = {
       completed: true,
       bestGems: Math.max(prev.bestGems ?? 0, gemsCollected),
-      bestTime:
-        typeof prev.bestTime === 'number' && prev.bestTime > 0
-          ? Math.min(prev.bestTime, completionTime)
-          : completionTime
+      bestTime,
+      bestTimeDeaths,
+      totalDeaths: (prev.totalDeaths ?? 0) + deaths
     };
 
-    this.savedProgress[key] = updated;
+    if (!mutator || mutator === 'none') {
+      this.savedProgress[key] = {
+        ...rootEntry,
+        ...updatedRecord
+      };
+    } else {
+      this.savedProgress[key] = {
+        ...rootEntry,
+        mutators: {
+          ...(rootEntry.mutators || {}),
+          [mutator]: updatedRecord
+        }
+      };
+    }
 
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.savedProgress));
@@ -117,14 +247,14 @@ export class Game {
       console.warn('Impossibile salvare i progressi nel localStorage:', err);
     }
 
-    return updated;
+    return updatedRecord;
   }
 
   _initThree() {
     const container = document.getElementById('game-container');
     this.scene = new THREE.Scene();
 
-    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.15, 280);
+    this.camera = new THREE.PerspectiveCamera(this.baseFov, window.innerWidth / window.innerHeight, 0.15, 280);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -194,20 +324,34 @@ export class Game {
       hud: document.getElementById('hud'),
       levelTag: document.getElementById('hud-level-tag'),
       levelName: document.getElementById('hud-level-name'),
+      mutatorBadge: document.getElementById('hud-mutator-badge'),
       gems: document.getElementById('hud-gems'),
       timer: document.getElementById('hud-timer'),
+      bestRecord: document.getElementById('hud-best-record'),
+      deaths: document.getElementById('hud-deaths'),
       dashFill: document.getElementById('hud-dash-fill'),
       toast: document.getElementById('toast'),
       menu: document.getElementById('menu-overlay'),
       btnPlay: document.getElementById('btn-play'),
+      btnOpenSkins: document.getElementById('btn-open-skins'),
       levelGrid: document.getElementById('level-grid'),
       levelSelectView: document.getElementById('level-select-view'),
       levelSelectWorldTag: document.getElementById('level-select-world-tag'),
       levelSelectWorldTitle: document.getElementById('level-select-world-title'),
+      mutatorsBar: document.getElementById('mutators-bar'),
+      mutatorDesc: document.getElementById('mutator-desc'),
       worldLevelsGrid: document.getElementById('world-levels-grid'),
       btnBackWorlds: document.getElementById('btn-back-worlds'),
       btnStartSelectedLevel: document.getElementById('btn-start-selected-level'),
+      skinsView: document.getElementById('skins-select-view'),
+      btnCloseSkins: document.getElementById('btn-close-skins'),
+      skinsTabs: document.getElementById('skins-tabs'),
+      skinsGrid: document.getElementById('skins-grid'),
+      skinActiveTitle: document.getElementById('skin-active-title'),
+      skinActiveDesc: document.getElementById('skin-active-desc'),
       pause: document.getElementById('pause-overlay'),
+      btnTogglePauseUI: document.getElementById('btn-toggle-pause-ui'),
+      btnRestorePauseUI: document.getElementById('btn-restore-pause-ui'),
       victory: document.getElementById('victory-overlay'),
       victoryTime: document.getElementById('victory-time'),
       victoryGems: document.getElementById('victory-gems'),
@@ -249,6 +393,29 @@ export class Game {
       });
     }
 
+    if (this.ui.btnOpenSkins) {
+      this.ui.btnOpenSkins.style.pointerEvents = 'auto';
+      this.ui.btnOpenSkins.addEventListener('click', () => {
+        this.audio.init();
+        this.openSkinsMenu();
+      });
+    }
+
+    this.ui.btnCloseSkins?.addEventListener('click', () => {
+      this.audio.init();
+      this.closeSkinsMenu();
+    });
+
+    this.ui.skinsView?.addEventListener('click', (e) => {
+      if (e.target === this.ui.skinsView) {
+        this.audio.init();
+        this.closeSkinsMenu();
+      }
+    });
+
+    this._buildSkinTabs();
+    this._buildMutatorsBar();
+
     this.ui.btnBackWorlds?.addEventListener('click', () => {
       this.audio.init();
       this.closeWorldLevels();
@@ -274,7 +441,10 @@ export class Game {
     document.getElementById('btn-restart-level')?.addEventListener('click', () => {
       this.particles.clear();
       this.levelTime = 0;
-      this.levelManager.loadLevel(this.levelManager.currentIndex, this.player);
+      this.levelDeaths = 0;
+      this._updateDeathsHUD();
+      this.player.setMutator(this.activeMutator);
+      this.levelManager.loadLevel(this.levelManager.currentIndex, this.player, this.activeMutator);
       this.camYaw = 0;
       this.camPitch = 0.34;
       this._snapCameraToPlayer();
@@ -284,6 +454,14 @@ export class Game {
 
     document.getElementById('btn-pause-level-select')?.addEventListener('click', () => {
       this.showMenu(true);
+    });
+
+    this.ui.btnTogglePauseUI?.addEventListener('click', () => {
+      this.togglePauseUI();
+    });
+
+    this.ui.btnRestorePauseUI?.addEventListener('click', () => {
+      this.togglePauseUI(true);
     });
 
     this.ui.btnToggleAudio?.addEventListener('click', () => {
@@ -311,6 +489,195 @@ export class Game {
     });
 
     this._syncMenuSelection(0);
+    this._syncMutatorUI();
+  }
+
+  _buildMutatorsBar() {
+    if (!this.ui.mutatorsBar) return;
+    this.ui.mutatorsBar.innerHTML = '';
+
+    Object.values(MUTATORS).forEach((mut) => {
+      const btn = document.createElement('button');
+      btn.className = 'mutator-btn';
+      btn.dataset.mutator = mut.id;
+      btn.textContent = mut.label;
+      btn.addEventListener('click', () => {
+        this.audio.init();
+        // Cliccando di nuovo su un mutatore già attivo lo disattiva tornando a Standard
+        const nextId = (this.activeMutator === mut.id && mut.id !== 'none') ? 'none' : mut.id;
+        this._selectMutator(nextId);
+      });
+      this.ui.mutatorsBar.appendChild(btn);
+    });
+  }
+
+  _selectMutator(mutatorId) {
+    if (!MUTATORS[mutatorId]) return;
+    this.activeMutator = mutatorId;
+    this._syncMutatorUI();
+    this._renderWorldLevelCards();
+    this.audio.playTone?.({
+      type: 'sine',
+      freq: mutatorId === 'none' ? 440 : 620,
+      endFreq: mutatorId === 'none' ? 360 : 860,
+      duration: 0.09,
+      volume: 0.08
+    });
+  }
+
+  _syncMutatorUI() {
+    const info = MUTATORS[this.activeMutator] || MUTATORS.none;
+    const btns = this.ui.mutatorsBar?.querySelectorAll('.mutator-btn');
+    btns?.forEach((b) => {
+      b.classList.toggle('active', b.dataset.mutator === this.activeMutator);
+    });
+    if (this.ui.mutatorDesc) {
+      this.ui.mutatorDesc.textContent = info.desc;
+    }
+  }
+
+  _buildSkinTabs() {
+    if (!this.ui.skinsTabs) return;
+    this.ui.skinsTabs.innerHTML = '';
+
+    SKIN_CATEGORIES.forEach((cat) => {
+      const btn = document.createElement('button');
+      btn.className = 'skin-tab-btn';
+      btn.dataset.category = cat.key;
+      btn.textContent = cat.label;
+      btn.addEventListener('click', () => {
+        this.audio.init();
+        this.activeSkinCategory = cat.key;
+        this._renderSkinCategory();
+        this.audio.playTone?.({ type: 'sine', freq: 560, endFreq: 740, duration: 0.08, volume: 0.08 });
+      });
+      this.ui.skinsTabs.appendChild(btn);
+    });
+  }
+
+  openSkinsMenu() {
+    this.menuView = 'SKINS';
+    this.ui.menu?.classList.remove('selecting-levels');
+    this.ui.menu?.classList.add('selecting-skins');
+
+    // Mostra il personaggio per l'anteprima 3D live
+    this.player.root.visible = true;
+    this.player.dropShadow.visible = false;
+    this.player.squash.set(1, 1, 1);
+
+    this._renderSkinCategory();
+    this.audio.playTone?.({ type: 'sine', freq: 520, endFreq: 780, duration: 0.1, volume: 0.09 });
+  }
+
+  closeSkinsMenu() {
+    this.menuView = 'WORLDS';
+    this.ui.menu?.classList.remove('selecting-skins');
+    this.particles.clear();
+    if (this.state === 'MENU') {
+      this.player.root.visible = false;
+    }
+    this.audio.playTone?.({ type: 'sine', freq: 520, endFreq: 390, duration: 0.09, volume: 0.08 });
+  }
+
+  _renderSkinCategory() {
+    const cat = SKIN_CATEGORIES.find((c) => c.key === this.activeSkinCategory) || SKIN_CATEGORIES[0];
+    const currentId = this.equippedSkins[cat.key];
+
+    const tabs = this.ui.skinsTabs?.querySelectorAll('.skin-tab-btn');
+    tabs?.forEach((t) => {
+      t.classList.toggle('active', t.dataset.category === cat.key);
+    });
+
+    if (this.ui.skinsGrid) {
+      this.ui.skinsGrid.innerHTML = '';
+      cat.list.forEach((skin) => {
+        const isEquipped = skin.id === currentId;
+        const card = document.createElement('button');
+        card.className = 'skin-card';
+        if (isEquipped) card.classList.add('equipped');
+
+        card.innerHTML = `
+          <div class="skin-swatch" style="background: ${skin.previewGradient};"></div>
+          <div class="skin-card-info">
+            <span class="skin-card-name">${skin.name}</span>
+            <span class="skin-card-status">${isEquipped ? 'EQUIPAGGIATA' : 'SELEZIONA'}</span>
+          </div>
+        `;
+
+        card.addEventListener('click', () => {
+          this.audio.init();
+          this._equipSkin(cat.key, skin.id);
+        });
+
+        this.ui.skinsGrid.appendChild(card);
+      });
+    }
+
+    const activeSkin = getSkinById(cat.list, currentId);
+    if (this.ui.skinActiveTitle) this.ui.skinActiveTitle.textContent = activeSkin.name;
+    if (this.ui.skinActiveDesc) this.ui.skinActiveDesc.textContent = activeSkin.desc;
+  }
+
+  _equipSkin(categoryKey, skinId) {
+    this.equippedSkins[categoryKey] = skinId;
+    this.player.applySkins(this.equippedSkins);
+    this._saveSkins();
+    this._renderSkinCategory();
+
+    // Anteprima visiva e sonora istantanea sul modello 3D
+    this.player.squash.set(0.82, 1.24, 0.82);
+    if (categoryKey === 'character') {
+      this.audio.playTone?.({ type: 'triangle', freq: 540, endFreq: 860, duration: 0.14, volume: 0.11 });
+      this.particles.spawnRing(
+        this.player.root.position.clone().add(new THREE.Vector3(0, 0.15, 0)),
+        this.player.activeCharSkin.glow,
+        0.35,
+        1.8,
+        0.35
+      );
+    } else if (categoryKey === 'trail') {
+      this.audio.playDash();
+      for (let i = 0; i < 10; i++) {
+        this.particles.spawnCustomTrail(this.player.root.position, this.player.activeTrailSkin);
+      }
+    } else if (categoryKey === 'doubleJump') {
+      this.audio.playDoubleJump();
+      this.particles.spawnDoubleJumpEffect(this.player.root.position, this.player.activeDoubleJumpSkin);
+    } else if (categoryKey === 'stomp') {
+      this.audio.playGroundPoundImpact();
+      this.particles.spawnStompImpact(this.player.root.position, this.player.activeStompSkin);
+    }
+  }
+
+  _updateSkinPreview(dt) {
+    this.camera.getWorldDirection(this._previewForward);
+    this._previewRight.crossVectors(this._previewForward, this.camera.up).normalize();
+    this._previewUp.crossVectors(this._previewRight, this._previewForward).normalize();
+
+    this.player.root.position
+      .copy(this.camera.position)
+      .addScaledVector(this._previewForward, 4.3)
+      .addScaledVector(this._previewRight, 1.35)
+      .addScaledVector(this._previewUp, -0.78);
+
+    const toCamX = this.camera.position.x - this.player.root.position.x;
+    const toCamZ = this.camera.position.z - this.player.root.position.z;
+    const baseFacing = Math.atan2(toCamX, toCamZ);
+    this.player.visual.rotation.y = baseFacing + Math.sin(performance.now() * 0.0018) * 0.45;
+    this.player.visual.rotation.x = 0;
+
+    this.player.squash.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 10));
+    this.player.visual.scale.copy(this.player.squash);
+
+    const idle = Math.sin(performance.now() * 0.004) * 0.06;
+    this.player.leftArm.rotation.x = idle;
+    this.player.rightArm.rotation.x = -idle;
+    this.player.leftLeg.rotation.x = 0;
+    this.player.rightLeg.rotation.x = 0;
+
+    if (this.activeSkinCategory === 'trail' && Math.random() < dt * 10) {
+      this.particles.spawnCustomTrail(this.player.root.position, this.player.activeTrailSkin);
+    }
   }
 
   _syncMenuSelection(idx) {
@@ -336,13 +703,9 @@ export class Game {
     }
   }
 
-  openWorldLevels(worldIdx, initialStageOffset = 0) {
-    const world = this.worlds[worldIdx];
+  _renderWorldLevelCards() {
+    const world = this.worlds[this.selectedWorldIndex];
     if (!world) return;
-
-    this.selectedWorldIndex = worldIdx;
-    this.selectedStageOffset = Math.max(0, Math.min(world.levelCount - 1, initialStageOffset));
-    this.menuView = 'LEVELS';
 
     let completedInWorld = 0;
 
@@ -354,8 +717,7 @@ export class Game {
         const lvl = this.levels[globalIdx];
         if (!lvl) continue;
 
-        const key = this._getLevelKey(globalIdx);
-        const record = this.savedProgress[key];
+        const record = this._getMutatorRecord(globalIdx, this.activeMutator);
         const isCompleted = Boolean(record?.completed);
         if (isCompleted) completedInWorld++;
 
@@ -364,6 +726,8 @@ export class Game {
         const allGemsCollected = totalGems > 0 && bestGems >= totalGems;
         const bestTimeText =
           typeof record?.bestTime === 'number' ? this._formatTime(record.bestTime) : '--:--.--';
+        const bestTimeDeaths = record?.bestTimeDeaths ?? 0;
+        const deathsBadge = isCompleted ? ` • 💀 ${bestTimeDeaths}` : '';
 
         const card = document.createElement('button');
         card.className = 'stage-card';
@@ -379,7 +743,7 @@ export class Game {
           <span class="stage-name">${lvl.name}</span>
           <div class="stage-stats">
             <span class="stage-gems ${allGemsCollected ? 'complete' : ''}">◆ ${bestGems}/${totalGems}</span>
-            <span class="stage-time ${isCompleted ? 'has-record' : ''}">⏱ ${bestTimeText}</span>
+            <span class="stage-time ${isCompleted ? 'has-record' : ''}" title="Miglior tempo e cadute nel miglior tempo">⏱ ${bestTimeText}${deathsBadge}</span>
           </div>
         `;
 
@@ -397,14 +761,29 @@ export class Game {
     }
 
     if (this.ui.levelSelectWorldTag) {
+      const mutLabel = this.activeMutator !== 'none' ? ` • ${MUTATORS[this.activeMutator].badge}` : '';
       this.ui.levelSelectWorldTag.textContent =
-        `MONDO ${String(world.worldNumber).padStart(2, '0')} • ${completedInWorld}/${world.levelCount} COMPLETATI`;
+        `MONDO ${String(world.worldNumber).padStart(2, '0')} • ${completedInWorld}/${world.levelCount} COMPLETATI${mutLabel}`;
     }
     if (this.ui.levelSelectWorldTitle) {
       this.ui.levelSelectWorldTitle.textContent = world.name;
     }
 
     this._selectStageCard(this.selectedStageOffset);
+  }
+
+  openWorldLevels(worldIdx, initialStageOffset = 0) {
+    const world = this.worlds[worldIdx];
+    if (!world) return;
+
+    this.selectedWorldIndex = worldIdx;
+    this.selectedStageOffset = Math.max(0, Math.min(world.levelCount - 1, initialStageOffset));
+    this.menuView = 'LEVELS';
+
+    this._syncMutatorUI();
+    this._renderWorldLevelCards();
+
+    this.ui.menu?.classList.remove('selecting-skins');
     this.ui.menu?.classList.add('selecting-levels');
     this.audio.playTone?.({ type: 'sine', freq: 560, endFreq: 780, duration: 0.1, volume: 0.09 });
   }
@@ -457,8 +836,17 @@ export class Game {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
 
-      // Navigazione Menu (Mappa Mondi 3D & Selezione Livelli)
+      // Navigazione Menu (Mappa Mondi 3D, Selezione Livelli & Skin)
       if (this.state === 'MENU') {
+        if (this.menuView === 'SKINS') {
+          if (e.code === 'Escape' || e.code === 'Backspace') {
+            e.preventDefault();
+            this.audio.init();
+            this.closeSkinsMenu();
+          }
+          return;
+        }
+
         if (this.menuView === 'LEVELS') {
           if (e.code === 'Escape' || e.code === 'Backspace') {
             e.preventDefault();
@@ -498,6 +886,12 @@ export class Game {
         return;
       }
 
+      if (this.state === 'PAUSED' && e.code === 'KeyH') {
+        e.preventDefault();
+        this.togglePauseUI();
+        return;
+      }
+
       if (e.code === 'Escape') {
         if (this.state === 'PLAYING') {
           this.pauseGame();
@@ -513,11 +907,12 @@ export class Game {
     const world = this.worlds.find(
       (w) => idx >= w.startLevelIndex && idx < w.startLevelIndex + w.levelCount
     );
+    const mutTag = this.activeMutator !== 'none' ? ` [${MUTATORS[this.activeMutator].badge}]` : '';
     if (world) {
       const stage = idx - world.startLevelIndex + 1;
-      return `MONDO ${world.worldNumber} • LIVELLO ${stage}: ${this.levels[idx].name}`;
+      return `MONDO ${world.worldNumber} • LIVELLO ${stage}: ${this.levels[idx].name}${mutTag}`;
     }
-    return `LIVELLO ${idx + 1}: ${this.levels[idx].name}`;
+    return `LIVELLO ${idx + 1}: ${this.levels[idx].name}${mutTag}`;
   }
 
   startGame(levelIndex, resetTimer = false) {
@@ -525,6 +920,8 @@ export class Game {
       this.speedrunTime = 0;
     }
     this.levelTime = 0;
+    this.levelDeaths = 0;
+    this._updateDeathsHUD();
 
     // Nasconde la mappa 3D e mostra livello + personaggio
     this.worldMap.setVisible(false);
@@ -532,7 +929,10 @@ export class Game {
     this.player.root.visible = true;
 
     this.particles.clear();
-    this.levelManager.loadLevel(levelIndex, this.player);
+    this.player.setMutator(this.activeMutator);
+    this.levelManager.loadLevel(levelIndex, this.player, this.activeMutator);
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
     this.camYaw = 0;
     this.camPitch = 0.34;
     this._snapCameraToPlayer();
@@ -540,7 +940,8 @@ export class Game {
 
     this.state = 'PLAYING';
     this.menuView = 'WORLDS';
-    this.ui.menu?.classList.remove('active', 'selecting-levels');
+    this.togglePauseUI(true);
+    this.ui.menu?.classList.remove('active', 'selecting-levels', 'selecting-skins');
     this.ui.pause?.classList.remove('active');
     this.ui.victory?.classList.remove('active');
     this.ui.hud?.classList.add('visible');
@@ -550,14 +951,26 @@ export class Game {
     this.showToast(this._formatLevelBanner(levelIndex));
   }
 
+  togglePauseUI(forceVisible = null) {
+    this.pauseUiHidden = forceVisible !== null ? !forceVisible : !this.pauseUiHidden;
+    this.ui.pause?.classList.toggle('ui-hidden', this.pauseUiHidden);
+    if (this.ui.btnTogglePauseUI) {
+      this.ui.btnTogglePauseUI.textContent = this.pauseUiHidden
+        ? 'MOSTRA MENU PAUSA [H]'
+        : 'NASCONDI MENU PAUSA [H]';
+    }
+  }
+
   pauseGame() {
     this.state = 'PAUSED';
+    this.togglePauseUI(true);
     this.ui.pause?.classList.add('active');
     this.input.exitLock();
   }
 
   resumeGame() {
     this.state = 'PLAYING';
+    this.togglePauseUI(true);
     this.ui.pause?.classList.remove('active');
     this.input.clearTransient();
     this.input.requestLock();
@@ -567,6 +980,11 @@ export class Game {
     this.state = 'MENU';
     this.input.exitLock();
     this.particles.clear();
+    this.togglePauseUI(true);
+
+    // Ripristina FOV base
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
 
     // Nasconde il livello attivo e mostra la mappa 3D
     this.levelManager.group.visible = false;
@@ -587,7 +1005,7 @@ export class Game {
       this.openWorldLevels(currentWorldIdx, stageOffset);
     } else {
       this.menuView = 'WORLDS';
-      this.ui.menu?.classList.remove('selecting-levels');
+      this.ui.menu?.classList.remove('selecting-levels', 'selecting-skins');
       this._syncMenuSelection(this.worldMap.selectedIndex);
     }
 
@@ -615,6 +1033,12 @@ export class Game {
     this.toastTimer = 2.2;
   }
 
+  _updateDeathsHUD() {
+    if (this.ui.deaths) {
+      this.ui.deaths.textContent = `💀 ${this.levelDeaths}`;
+    }
+  }
+
   _updateLevelHUD() {
     const idx = this.levelManager.currentIndex;
     const world = this.worlds.find(
@@ -628,6 +1052,26 @@ export class Game {
     }
     this.ui.levelName.textContent = this.levels[idx].name;
     this.ui.gems.textContent = `${this.levelManager.collectedGems} / ${this.levelManager.totalGems}`;
+
+    if (this.ui.mutatorBadge) {
+      if (this.activeMutator !== 'none') {
+        this.ui.mutatorBadge.textContent = MUTATORS[this.activeMutator].badge;
+        this.ui.mutatorBadge.style.display = 'inline-flex';
+      } else {
+        this.ui.mutatorBadge.style.display = 'none';
+      }
+    }
+
+    if (this.ui.bestRecord) {
+      const rec = this._getMutatorRecord(idx, this.activeMutator);
+      if (rec?.completed && typeof rec.bestTime === 'number') {
+        this.ui.bestRecord.textContent = `RECORD: ${this._formatTime(rec.bestTime)} • 💀 ${rec.bestTimeDeaths ?? 0}`;
+      } else {
+        this.ui.bestRecord.textContent = 'RECORD: --:--.--';
+      }
+    }
+
+    this._updateDeathsHUD();
   }
 
   _formatTime(sec) {
@@ -655,6 +1099,20 @@ export class Game {
     const sensitivity = 0.0024;
     this.camYaw -= dx * sensitivity;
     this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * sensitivity, -0.35, 1.18);
+
+    // FOV dinamico durante Dash e scie ad alta velocità (Anelli Solari / Portali)
+    const hSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);
+    let targetFov = this.baseFov;
+    if (this.player.dashTimer > 0) {
+      targetFov = 74;
+    } else if (this.player.portalMomentumTimer > 0 || hSpeed > 13.5) {
+      targetFov = 68;
+    }
+
+    if (Math.abs(this.camera.fov - targetFov) > 0.02) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 12));
+      this.camera.updateProjectionMatrix();
+    }
 
     this._desiredLook.set(
       this.player.pos.x,
@@ -738,8 +1196,12 @@ export class Game {
       this.levelTime += dt;
 
       if (this.input.consumeRespawn()) {
-        this.player.respawn(this.particles, this.audio, false);
-        this.showToast('RESPAWN AL CHECKPOINT');
+        this.player.respawn(this.particles, this.audio, false, true);
+        this.showToast(
+          this.activeMutator === 'hardcore'
+            ? 'SENZA CHECKPOINT: RITORNO ALL\'INIZIO'
+            : 'RESPAWN AL CHECKPOINT'
+        );
       }
 
       this.levelManager.update(dt, this.particles, this.player, this.audio);
@@ -769,14 +1231,18 @@ export class Game {
           const idx = this.levelManager.currentIndex;
           const collected = this.levelManager.collectedGems;
 
-          // Salva nel localStorage completamento, gemme prese al traguardo e best time del livello
-          this.levelGemsRecord[idx] = Math.max(this.levelGemsRecord[idx], collected);
-          this._saveLevelCompletion(idx, collected, this.levelTime);
+          // Salva nel localStorage completamento, gemme, best time e cadute per il mutatore attivo
+          if (this.activeMutator === 'none') {
+            this.levelGemsRecord[idx] = Math.max(this.levelGemsRecord[idx], collected);
+          }
+          this._saveLevelCompletion(idx, collected, this.levelTime, this.levelDeaths, this.activeMutator);
 
           if (idx + 1 < this.levels.length) {
             this.particles.clear();
             this.levelTime = 0;
-            this.levelManager.loadLevel(idx + 1, this.player);
+            this.levelDeaths = 0;
+            this.player.setMutator(this.activeMutator);
+            this.levelManager.loadLevel(idx + 1, this.player, this.activeMutator);
             this.camYaw = 0;
             this.camPitch = 0.34;
             this._snapCameraToPlayer();
@@ -798,6 +1264,10 @@ export class Game {
       this.ui.dashFill.classList.toggle('charging', dashRatio < 1);
     } else if (this.state === 'MENU') {
       this.worldMap.update(dt, this.camera);
+      if (this.menuView === 'SKINS') {
+        this._updateSkinPreview(dt);
+      }
+      this.particles.update(dt);
       this._updateSunShadowTracking(this.worldMap.camTarget);
     } else {
       this.levelManager.update(dt * 0.65);

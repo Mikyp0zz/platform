@@ -27,12 +27,15 @@
         <div class="gems-row">
           <span class="gem-icon"></span>
           <span id="hud-gems">0 / 0</span>
+          <span class="hud-mutator-badge" id="hud-mutator-badge" style="display: none;"></span>
         </div>
       </div>
 
       <div class="hud-card timer-box">
         <div class="timer-value" id="hud-timer">00:00.00</div>
+        <div class="hud-best-record" id="hud-best-record">RECORD: --:--.--</div>
         <div class="hud-hints">
+          <span id="hud-deaths" class="hud-deaths" title="Cadute nel tentativo corrente">💀 0</span>
           <span><span class="kbd">R</span>Respawn</span>
           <span><span class="kbd">ESC</span>Pausa</span>
         </div>
@@ -58,7 +61,7 @@
   <div id="crosshair"></div>
   <div id="toast">CHECKPOINT ATTIVATO</div>
 
-  <!-- Start Screen (Mappa Mondi 3D + Selezione Livelli) -->
+  <!-- Start Screen (Mappa Mondi 3D + Selezione Livelli + Skin) -->
   <div class="overlay active" id="menu-overlay">
     <!-- Fase 1: Selezione Mondo -->
     <div class="menu-bottom" id="menu-world-view">
@@ -73,6 +76,7 @@
 
       <div class="menu-controls-bar">
         <div class="level-grid" id="level-grid"></div>
+        <button class="btn-secondary btn-skins-compact" id="btn-open-skins">✦ SKIN</button>
         <button class="btn-primary btn-play-compact" id="btn-play">SCEGLI LIVELLO</button>
       </div>
     </div>
@@ -90,6 +94,14 @@
           Seleziona il livello da affrontare • Usa ← → ↑ ↓ e Invio • ESC per tornare ai mondi
         </p>
 
+        <!-- Selettore Mutatori Esclusivi -->
+        <div class="mutators-section">
+          <div class="mutators-bar" id="mutators-bar"></div>
+          <div class="mutator-desc" id="mutator-desc">
+            Regole originali del livello • Salva nei record principali.
+          </div>
+        </div>
+
         <div class="world-levels-grid" id="world-levels-grid"></div>
 
         <div class="btn-row" style="margin-top: 18px;">
@@ -97,10 +109,36 @@
         </div>
       </div>
     </div>
+
+    <!-- Fase 3: Personalizzazione Skin -->
+    <div class="skins-backdrop" id="skins-select-view">
+      <div class="panel skins-panel">
+        <div class="level-select-topbar">
+          <button class="btn-secondary btn-back-worlds" id="btn-close-skins">← CHIUDI SKIN</button>
+          <span class="eyebrow">PERSONALIZZAZIONE</span>
+        </div>
+
+        <h2 class="level-select-title" style="font-size: clamp(24px, 3.2vw, 32px);">ARMERIA ETEREA</h2>
+        <p class="level-select-subtitle" style="margin-bottom: 14px;">
+          Scegli l'aspetto del personaggio e gli effetti delle abilità • Anteprima 3D dal vivo a destra
+        </p>
+
+        <div class="skins-tabs" id="skins-tabs"></div>
+
+        <div class="skins-active-banner">
+          <div class="skin-active-title" id="skin-active-title">Guardiano Solare</div>
+          <div class="skin-active-desc" id="skin-active-desc">Armatura bianco perla con finiture in oro antico.</div>
+        </div>
+
+        <div class="skins-grid" id="skins-grid"></div>
+      </div>
+    </div>
   </div>
 
   <!-- Pause Overlay -->
   <div class="overlay" id="pause-overlay">
+    <button class="btn-pause-restore" id="btn-restore-pause-ui">👁 MOSTRA MENU PAUSA [H]</button>
+
     <div class="panel" style="max-width: 460px;">
       <div class="eyebrow">Gioco in Pausa</div>
       <h1 style="font-size: 36px;">PAUSA</h1>
@@ -111,6 +149,7 @@
         <button class="btn-primary" id="btn-resume">RIPRENDI</button>
         <button class="btn-secondary" id="btn-restart-level">RICOMINCIA LIVELLO</button>
         <button class="btn-secondary" id="btn-pause-level-select">SELEZIONA LIVELLO</button>
+        <button class="btn-secondary" id="btn-toggle-pause-ui">NASCONDI MENU PAUSA [H]</button>
         <button class="btn-secondary" id="btn-toggle-audio">AUDIO: ATTIVO</button>
         <button class="btn-secondary" id="btn-back-menu">MENU PRINCIPALE</button>
       </div>

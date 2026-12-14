@@ -1,4 +1,12 @@
 import * as THREE from 'three';
+import {
+  DEFAULT_EQUIPPED_SKINS,
+  CHARACTER_SKINS,
+  TRAIL_SKINS,
+  DOUBLE_JUMP_SKINS,
+  STOMP_SKINS,
+  getSkinById
+} from './Skins.js';
 
 export class Player {
   constructor(scene) {
@@ -12,6 +20,12 @@ export class Player {
     this.vel = new THREE.Vector3();
     this.facingYaw = Math.PI;
     this.spawnPoint = new THREE.Vector3(0, 1, 0);
+
+    // Mutatore attivo
+    this.activeMutator = 'none';
+
+    // Callback per tracciare cadute/morti
+    this.onFall = null;
 
     // Stati movimento
     this.grounded = false;
@@ -30,6 +44,7 @@ export class Player {
     this.dashInvulnTimer = 0;
     this.dashDir = new THREE.Vector3(0, 0, -1);
     this.dashTrailAcc = 0;
+    this.runTrailAcc = 0;
 
     // Ground Pound (Schianto)
     this.isPounding = false;
@@ -71,9 +86,21 @@ export class Player {
     this.dashSpeed = 27.5;
     this.dashDuration = 0.19;
 
+    // Skin equipaggiate
+    this.equippedSkins = { ...DEFAULT_EQUIPPED_SKINS };
+    this.activeCharSkin = getSkinById(CHARACTER_SKINS, this.equippedSkins.character);
+    this.activeTrailSkin = getSkinById(TRAIL_SKINS, this.equippedSkins.trail);
+    this.activeDoubleJumpSkin = getSkinById(DOUBLE_JUMP_SKINS, this.equippedSkins.doubleJump);
+    this.activeStompSkin = getSkinById(STOMP_SKINS, this.equippedSkins.stomp);
+
     this._buildMesh();
     this._buildDropShadow();
     this._buildEchoMesh();
+    this.applySkins(this.equippedSkins);
+  }
+
+  setMutator(mutator = 'none') {
+    this.activeMutator = mutator || 'none';
   }
 
   _buildMesh() {
@@ -81,10 +108,10 @@ export class Player {
     this.visual = new THREE.Group();
     this.root.add(this.visual);
 
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fc, roughness: 0.35, metalness: 0.15 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0xffb83d, roughness: 0.3, metalness: 0.65 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x222a3e, roughness: 0.5, metalness: 0.3 });
-    const glowMat = new THREE.MeshStandardMaterial({
+    this.bodyMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fc, roughness: 0.35, metalness: 0.15 });
+    this.trimMat = new THREE.MeshStandardMaterial({ color: 0xffb83d, roughness: 0.3, metalness: 0.65 });
+    this.darkMat = new THREE.MeshStandardMaterial({ color: 0x222a3e, roughness: 0.5, metalness: 0.3 });
+    this.glowMat = new THREE.MeshStandardMaterial({
       color: 0x38e8ff,
       emissive: 0x1fc8ff,
       emissiveIntensity: 1.4,
@@ -92,30 +119,30 @@ export class Player {
     });
 
     // Torso
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.62, 12), bodyMat);
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.62, 12), this.bodyMat);
     torso.position.y = 0.72;
     torso.castShadow = true;
     this.visual.add(torso);
 
     // Cintura / Collarino dorato
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.055, 8, 16), trimMat);
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.055, 8, 16), this.trimMat);
     collar.rotation.x = Math.PI / 2;
     collar.position.y = 1.02;
     collar.castShadow = true;
     this.visual.add(collar);
 
     // Nucleo energetico sul petto
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), glowMat);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), this.glowMat);
     core.position.set(0, 0.78, 0.27);
     this.visual.add(core);
 
     // Zaino propulsore
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 0.18), darkMat);
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 0.18), this.darkMat);
     pack.position.set(0, 0.78, -0.26);
     pack.castShadow = true;
     this.visual.add(pack);
 
-    const nozzleL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.14, 8), trimMat);
+    const nozzleL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.14, 8), this.trimMat);
     nozzleL.position.set(-0.09, 0.58, -0.28);
     this.visual.add(nozzleL);
 
@@ -126,17 +153,17 @@ export class Player {
     // Testa
     this.head = new THREE.Group();
     this.head.position.y = 1.24;
-    const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), bodyMat);
+    const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), this.bodyMat);
     headMesh.castShadow = true;
     this.head.add(headMesh);
 
     // Visiera luminosa
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.16), glowMat);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.16), this.glowMat);
     visor.position.set(0, 0.02, 0.17);
     this.head.add(visor);
 
     // Cresta solare sull'elmo
-    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.28), trimMat);
+    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.28), this.trimMat);
     crest.position.set(0, 0.2, -0.02);
     crest.castShadow = true;
     this.head.add(crest);
@@ -146,7 +173,7 @@ export class Player {
     const armGeo = new THREE.CapsuleGeometry(0.075, 0.3, 6, 8);
     this.leftArm = new THREE.Group();
     this.leftArm.position.set(-0.33, 0.95, 0);
-    const lArmMesh = new THREE.Mesh(armGeo, darkMat);
+    const lArmMesh = new THREE.Mesh(armGeo, this.darkMat);
     lArmMesh.position.y = -0.18;
     lArmMesh.castShadow = true;
     this.leftArm.add(lArmMesh);
@@ -154,7 +181,7 @@ export class Player {
 
     this.rightArm = new THREE.Group();
     this.rightArm.position.set(0.33, 0.95, 0);
-    const rArmMesh = new THREE.Mesh(armGeo, darkMat);
+    const rArmMesh = new THREE.Mesh(armGeo, this.darkMat);
     rArmMesh.position.y = -0.18;
     rArmMesh.castShadow = true;
     this.rightArm.add(rArmMesh);
@@ -164,7 +191,7 @@ export class Player {
     const legGeo = new THREE.CapsuleGeometry(0.09, 0.28, 6, 8);
     this.leftLeg = new THREE.Group();
     this.leftLeg.position.set(-0.14, 0.44, 0);
-    const lLegMesh = new THREE.Mesh(legGeo, darkMat);
+    const lLegMesh = new THREE.Mesh(legGeo, this.darkMat);
     lLegMesh.position.y = -0.22;
     lLegMesh.castShadow = true;
     this.leftLeg.add(lLegMesh);
@@ -172,27 +199,55 @@ export class Player {
 
     this.rightLeg = new THREE.Group();
     this.rightLeg.position.set(0.14, 0.44, 0);
-    const rLegMesh = new THREE.Mesh(legGeo, darkMat);
+    const rLegMesh = new THREE.Mesh(legGeo, this.darkMat);
     rLegMesh.position.y = -0.22;
     rLegMesh.castShadow = true;
     this.rightLeg.add(rLegMesh);
     this.visual.add(this.rightLeg);
 
     // Aura scudo durante il Dash (invulnerabilità)
-    this.dashShield = new THREE.Mesh(
-      new THREE.SphereGeometry(0.86, 16, 14),
-      new THREE.MeshBasicMaterial({
-        color: 0x38e8ff,
-        transparent: true,
-        opacity: 0.28,
-        wireframe: true
-      })
-    );
+    this.dashShieldMat = new THREE.MeshBasicMaterial({
+      color: 0x38e8ff,
+      transparent: true,
+      opacity: 0.28,
+      wireframe: true
+    });
+    this.dashShield = new THREE.Mesh(new THREE.SphereGeometry(0.86, 16, 14), this.dashShieldMat);
     this.dashShield.position.y = 0.78;
     this.dashShield.visible = false;
     this.root.add(this.dashShield);
 
     this.scene.add(this.root);
+  }
+
+  applySkins(skinsConfig = {}) {
+    this.equippedSkins = {
+      ...this.equippedSkins,
+      ...skinsConfig
+    };
+
+    this.activeCharSkin = getSkinById(CHARACTER_SKINS, this.equippedSkins.character);
+    this.activeTrailSkin = getSkinById(TRAIL_SKINS, this.equippedSkins.trail);
+    this.activeDoubleJumpSkin = getSkinById(DOUBLE_JUMP_SKINS, this.equippedSkins.doubleJump);
+    this.activeStompSkin = getSkinById(STOMP_SKINS, this.equippedSkins.stomp);
+
+    const cs = this.activeCharSkin;
+    if (cs && this.bodyMat) {
+      this.bodyMat.color.setHex(cs.body);
+      this.bodyMat.roughness = cs.bodyRoughness ?? 0.35;
+      this.bodyMat.metalness = cs.bodyMetalness ?? 0.15;
+
+      this.trimMat.color.setHex(cs.trim);
+      this.trimMat.roughness = cs.trimRoughness ?? 0.3;
+      this.trimMat.metalness = cs.trimMetalness ?? 0.65;
+
+      this.darkMat.color.setHex(cs.dark);
+
+      this.glowMat.color.setHex(cs.glow);
+      this.glowMat.emissive.setHex(cs.glowEmissive);
+
+      this.dashShieldMat.color.setHex(cs.shield ?? cs.glow);
+    }
   }
 
   _buildDropShadow() {
@@ -319,7 +374,11 @@ export class Player {
     this.spawnPoint.copy(vec3);
   }
 
-  respawn(particles, audio, playSound = false) {
+  respawn(particles, audio, playSound = false, countAsFall = playSound) {
+    if (countAsFall && typeof this.onFall === 'function') {
+      this.onFall();
+    }
+
     this.pos.copy(this.spawnPoint);
     this.vel.set(0, 0, 0);
     this.grounded = false;
@@ -356,6 +415,12 @@ export class Player {
 
   update(dt, input, cameraYaw, levelManager, particles, audio, triggerShake) {
     this.justPounded = false;
+
+    const isLowGravity = this.activeMutator === 'lowGravity';
+    const activeGravity = isLowGravity ? 18.5 : this.gravity;
+    const activeFallGravity = isLowGravity ? 22.5 : this.fallGravity;
+    const activeJumpForce = isLowGravity ? 12.2 : this.jumpForce;
+    const activeDoubleJumpForce = isLowGravity ? 10.8 : this.doubleJumpForce;
 
     // 1. Trasporto da piattaforma mobile su cui poggiamo
     if (this.grounded && this.currentPlatform && this.currentPlatform.delta) {
@@ -410,7 +475,11 @@ export class Player {
       this.vel.set(this.dashDir.x * this.dashSpeed, 0, this.dashDir.z * this.dashSpeed);
       this.squash.set(0.72, 0.85, 1.45);
       audio.playDash();
-      particles.spawnRing(this.pos.clone().add(new THREE.Vector3(0, 0.7, 0)), 0x38e8ff, 0.4, 2.0, 0.25);
+
+      const dashRingColor = this.activeTrailSkin?.rainbow
+        ? 0x38e8ff
+        : (this.activeTrailSkin?.colors?.[0] ?? 0x38e8ff);
+      particles.spawnRing(this.pos.clone().add(new THREE.Vector3(0, 0.7, 0)), dashRingColor, 0.4, 2.0, 0.25);
       triggerShake(0.14);
     }
 
@@ -429,9 +498,9 @@ export class Player {
       this.dashTimer -= dt;
       this.vel.set(this.dashDir.x * this.dashSpeed, 0, this.dashDir.z * this.dashSpeed);
       this.dashTrailAcc += dt;
-      if (this.dashTrailAcc >= 0.025) {
+      if (this.dashTrailAcc >= 0.022) {
         this.dashTrailAcc = 0;
-        particles.spawnTrail(this.pos, 0x38e8ff);
+        particles.spawnCustomTrail(this.pos, this.activeTrailSkin);
       }
       if (this.dashTimer <= 0) {
         this.vel.x *= 0.45;
@@ -449,10 +518,11 @@ export class Player {
         this.vel.x = 0;
         this.vel.z = 0;
         this.vel.y = -34;
-        particles.spawnTrail(this.pos, 0xffca4b);
+        particles.spawnStompTrail(this.pos, this.activeStompSkin);
       }
     } else {
-      const surface = (this.grounded && this.currentPlatform?.surface) || 'normal';
+      const baseSurface = (this.grounded && this.currentPlatform?.surface) || 'normal';
+      const surface = this.activeMutator === 'ice' && this.grounded ? 'ice' : baseSurface;
       if (this.grounded) {
         this.lastGroundSurface = surface;
       } else if (this.coyoteTimer <= 0) {
@@ -508,9 +578,19 @@ export class Player {
         }
       }
 
+      const currentHSpeed = Math.hypot(this.vel.x, this.vel.z);
+      if (currentHSpeed > this.maxSpeed * 0.82) {
+        this.runTrailAcc += dt;
+        if (this.runTrailAcc >= 0.085) {
+          this.runTrailAcc = 0;
+          particles.spawnCustomTrail(this.pos, this.activeTrailSkin);
+        }
+      } else {
+        this.runTrailAcc = 0;
+      }
+
       if (this.grounded && (surface === 'ice' || surface === 'snow')) {
-        const hSpeed = Math.hypot(this.vel.x, this.vel.z);
-        if (hSpeed > 2.2 && Math.random() < dt * 16) {
+        if (currentHSpeed > 2.2 && Math.random() < dt * 16) {
           particles.spawnTrail(this.pos, surface === 'ice' ? 0xaef4ff : 0xffffff);
         }
       }
@@ -519,7 +599,7 @@ export class Player {
       if (this.jumpBufferTimer > 0) {
         if (this.coyoteTimer > 0) {
           const isSnowJump = surface === 'snow' || this.lastGroundSurface === 'snow';
-          this.vel.y = isSnowJump ? this.jumpForce * 0.68 : this.jumpForce;
+          this.vel.y = isSnowJump ? activeJumpForce * 0.68 : activeJumpForce;
           this.grounded = false;
           this.currentPlatform = null;
           this.lastGroundSurface = 'normal';
@@ -542,14 +622,13 @@ export class Player {
             10
           );
         } else if (this.canDoubleJump) {
-          this.vel.y = this.doubleJumpForce;
+          this.vel.y = activeDoubleJumpForce;
           this.canDoubleJump = false;
           this.jumpBufferTimer = 0;
           this.fromJumpPad = false;
           this.squash.set(0.72, 1.36, 0.72);
           audio.playDoubleJump();
-          particles.spawnRing(this.pos.clone().add(new THREE.Vector3(0, 0.1, 0)), 0x38e8ff, 0.45, 2.3, 0.34);
-          particles.spawnBurst(this.pos.clone().add(new THREE.Vector3(0, 0.1, 0)), 0x38e8ff, 8, 4.2, 0.32, 6);
+          particles.spawnDoubleJumpEffect(this.pos, this.activeDoubleJumpSkin);
         }
       }
 
@@ -559,7 +638,7 @@ export class Player {
       }
 
       // Gravità
-      const g = this.vel.y < 0 ? this.fallGravity : this.gravity;
+      const g = this.vel.y < 0 ? activeFallGravity : activeGravity;
       this.vel.y = Math.max(-40, this.vel.y - g * dt);
     }
 
@@ -631,8 +710,7 @@ export class Player {
         this.visual.rotation.x = 0;
         this.squash.set(1.5, 0.55, 1.5);
         audio.playGroundPoundImpact();
-        particles.spawnRing(this.pos.clone().add(new THREE.Vector3(0, 0.12, 0)), 0xffca4b, 0.6, 3.6, 0.38);
-        particles.spawnBurst(this.pos.clone().add(new THREE.Vector3(0, 0.15, 0)), 0xffca4b, 16, 8, 0.45, 14);
+        particles.spawnStompImpact(this.pos, this.activeStompSkin);
         triggerShake(0.36);
       } else if (!wasGrounded) {
         this.squash.set(1.24, 0.78, 1.24);
@@ -643,15 +721,15 @@ export class Player {
 
     // 8. Controllo caduta nel vuoto
     if (this.pos.y < levelManager.killY) {
-      this.respawn(particles, audio, true);
+      this.respawn(particles, audio, true, true);
       triggerShake(0.25);
       return;
     }
 
-    // 9. Controllo pericoli (barre rotanti, crateri, colonne di giudizio solare)
+    // 9. Controllo pericoli
     if (this.dashInvulnTimer <= 0 && levelManager.checkHazards(this.pos, this.radius, this.height)) {
       particles.spawnBurst(this.pos.clone().add(new THREE.Vector3(0, 0.7, 0)), 0xff4e6a, 18, 7, 0.5, 12);
-      this.respawn(particles, audio, true);
+      this.respawn(particles, audio, true, true);
       triggerShake(0.32);
       return;
     }
@@ -729,7 +807,7 @@ export class Player {
           if (horizDist < this.radius * 1.65 && vertOverlap < this.height * 0.85) {
             particles.spawnBurst(this.pos.clone().add(new THREE.Vector3(0, 0.75, 0)), 0xff2a6d, 20, 7.5, 0.5, 10);
             particles.spawnRing(this.echoPos.clone().add(new THREE.Vector3(0, 0.2, 0)), 0xa855f7, 0.4, 2.8, 0.4);
-            this.respawn(particles, audio, true);
+            this.respawn(particles, audio, true, true);
             triggerShake(0.34);
             return;
           }
@@ -749,14 +827,37 @@ export class Player {
     this._updateDropShadow(levelManager.solids);
   }
 
+  _canStepOnto(targetTopY, solids, ignoreSolid) {
+    const r = this.radius * 0.9;
+    const minY = targetTopY + 0.02;
+    const maxY = targetTopY + this.height;
+    for (let i = 0; i < solids.length; i++) {
+      const s = solids[i];
+      if (s === ignoreSolid || s.disabled) continue;
+      const b = s.box;
+      if (
+        this.pos.x + r > b.minX &&
+        this.pos.x - r < b.maxX &&
+        this.pos.z + r > b.minZ &&
+        this.pos.z - r < b.maxZ &&
+        maxY > b.minY &&
+        minY < b.maxY
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   _resolveHorizontal(axis, solids) {
     const r = this.radius;
     const minY = this.pos.y + 0.08;
     const maxY = this.pos.y + this.height - 0.04;
 
     for (let i = 0; i < solids.length; i++) {
-      if (solids[i].disabled) continue;
-      const b = solids[i].box;
+      const solid = solids[i];
+      if (solid.disabled) continue;
+      const b = solid.box;
       if (maxY <= b.minY || minY >= b.maxY) continue;
 
       if (
@@ -765,6 +866,20 @@ export class Player {
         this.pos.z + r > b.minZ &&
         this.pos.z - r < b.maxZ
       ) {
+        // Ledge Forgiveness: salita morbida dello scalino se i piedi sfiorano il bordo superiore
+        const stepHeight = b.maxY - this.pos.y;
+        if (
+          stepHeight > 0 &&
+          stepHeight <= 0.34 &&
+          this.vel.y <= 4.5 &&
+          !this.isPounding &&
+          this._canStepOnto(b.maxY, solids, solid)
+        ) {
+          this.pos.y = b.maxY + 0.002;
+          if (this.vel.y < 0) this.vel.y = 0;
+          continue;
+        }
+
         if (axis === 'x') {
           if (this.vel.x > 0) {
             this.pos.x = b.minX - r;
