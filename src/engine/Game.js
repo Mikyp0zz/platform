@@ -1,18 +1,30 @@
 import * as THREE from 'three';
 
-import { LEVELS, WORLDS } from '../../levels/index.js';import { AudioController } from './AudioController.js';
+import { LEVELS, WORLDS } from '../../levels/index.js';
+import { AudioController } from './AudioController.js';
 import { InputManager } from './InputManager.js';
 import { ParticleSystem } from './ParticleSystem.js';
 import { Player } from './Player.js';
 import { LevelManager } from './LevelManager.js';
 import { WorldMap } from './WorldMap.js';
 
+const STORAGE_KEY = 'aetheria_level_progress_v1';
+
 export class Game {
   constructor(levels = LEVELS) {
     this.levels = levels;
     this.state = 'MENU'; // MENU | PLAYING | PAUSED | VICTORY
+    this.menuView = 'WORLDS'; // WORLDS | LEVELS
+    this.selectedWorldIndex = 0;
+    this.selectedStageOffset = 0;
+
     this.speedrunTime = 0;
-    this.levelGemsRecord = new Array(this.levels.length).fill(0);
+    this.levelTime = 0;
+    this.savedProgress = this._loadProgress();
+    this.levelGemsRecord = this.levels.map((_, idx) => {
+      const key = this._getLevelKey(idx);
+      return this.savedProgress[key]?.bestGems ?? 0;
+    });
 
     // Camera orbitale in gioco
     this.camYaw = 0;
@@ -49,10 +61,9 @@ export class Game {
       this.worlds,
       (worldIdx, launch) => {
         this._syncMenuSelection(worldIdx);
-        const targetLevelIdx = this.worlds[worldIdx]?.startLevelIndex ?? 0;
         if (launch) {
           this.audio.init();
-          this.startGame(targetLevelIdx, targetLevelIdx === 0);
+          this.openWorldLevels(worldIdx);
         } else {
           this.audio.playTone({ type: 'sine', freq: 520, endFreq: 680, duration: 0.08, volume: 0.08 });
         }
@@ -63,10 +74,50 @@ export class Game {
     this._bindHandlers();
 
     // Avvia direttamente sulla Mappa 3D
-    this.showMenu();
+    this.showMenu(false);
 
     this.lastTime = performance.now();
     requestAnimationFrame((t) => this._loop(t));
+  }
+
+  _getLevelKey(levelIndex) {
+    const lvl = this.levels[levelIndex];
+    return lvl?.id || `level-${levelIndex + 1}`;
+  }
+
+  _loadProgress() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  _saveLevelCompletion(levelIndex, gemsCollected, completionTime) {
+    const key = this._getLevelKey(levelIndex);
+    const prev = this.savedProgress[key] || {};
+
+    const updated = {
+      completed: true,
+      bestGems: Math.max(prev.bestGems ?? 0, gemsCollected),
+      bestTime:
+        typeof prev.bestTime === 'number' && prev.bestTime > 0
+          ? Math.min(prev.bestTime, completionTime)
+          : completionTime
+    };
+
+    this.savedProgress[key] = updated;
+
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.savedProgress));
+    } catch (err) {
+      console.warn('Impossibile salvare i progressi nel localStorage:', err);
+    }
+
+    return updated;
   }
 
   _initThree() {
@@ -150,6 +201,12 @@ export class Game {
       menu: document.getElementById('menu-overlay'),
       btnPlay: document.getElementById('btn-play'),
       levelGrid: document.getElementById('level-grid'),
+      levelSelectView: document.getElementById('level-select-view'),
+      levelSelectWorldTag: document.getElementById('level-select-world-tag'),
+      levelSelectWorldTitle: document.getElementById('level-select-world-title'),
+      worldLevelsGrid: document.getElementById('world-levels-grid'),
+      btnBackWorlds: document.getElementById('btn-back-worlds'),
+      btnStartSelectedLevel: document.getElementById('btn-start-selected-level'),
       pause: document.getElementById('pause-overlay'),
       victory: document.getElementById('victory-overlay'),
       victoryTime: document.getElementById('victory-time'),
@@ -164,7 +221,7 @@ export class Game {
       this.ui.menu.style.pointerEvents = 'none';
     }
 
-    // Genera bottoni rapidi (sincronizzati con le isole 3D)
+    // Genera bottoni rapidi per i mondi (sincronizzati con le isole 3D)
     if (this.ui.levelGrid) {
       this.ui.levelGrid.style.pointerEvents = 'auto';
       this.worlds.forEach((world, idx) => {
@@ -175,7 +232,7 @@ export class Game {
         btn.addEventListener('click', () => {
           this.audio.init();
           if (this.worldMap.selectedIndex === idx) {
-            this.startGame(world.startLevelIndex, world.startLevelIndex === 0);
+            this.openWorldLevels(idx);
           } else {
             this.worldMap.selectNode(idx, true);
           }
@@ -188,11 +245,27 @@ export class Game {
       this.ui.btnPlay.style.pointerEvents = 'auto';
       this.ui.btnPlay.addEventListener('click', () => {
         this.audio.init();
-        const wIdx = this.worldMap.selectedIndex;
-        const startIdx = this.worlds[wIdx]?.startLevelIndex ?? 0;
-        this.startGame(startIdx, startIdx === 0);
+        this.openWorldLevels(this.worldMap.selectedIndex);
       });
     }
+
+    this.ui.btnBackWorlds?.addEventListener('click', () => {
+      this.audio.init();
+      this.closeWorldLevels();
+    });
+
+    this.ui.btnStartSelectedLevel?.addEventListener('click', () => {
+      this.audio.init();
+      this._launchSelectedLevel();
+    });
+
+    // Cliccando sullo sfondo scuro attorno al pannello dei livelli si torna ai mondi
+    this.ui.levelSelectView?.addEventListener('click', (e) => {
+      if (e.target === this.ui.levelSelectView) {
+        this.audio.init();
+        this.closeWorldLevels();
+      }
+    });
 
     document.getElementById('btn-resume')?.addEventListener('click', () => {
       this.resumeGame();
@@ -200,6 +273,7 @@ export class Game {
 
     document.getElementById('btn-restart-level')?.addEventListener('click', () => {
       this.particles.clear();
+      this.levelTime = 0;
       this.levelManager.loadLevel(this.levelManager.currentIndex, this.player);
       this.camYaw = 0;
       this.camPitch = 0.34;
@@ -208,13 +282,17 @@ export class Game {
       this.resumeGame();
     });
 
+    document.getElementById('btn-pause-level-select')?.addEventListener('click', () => {
+      this.showMenu(true);
+    });
+
     this.ui.btnToggleAudio?.addEventListener('click', () => {
       const muted = this.audio.toggleMute();
       this.ui.btnToggleAudio.textContent = muted ? 'AUDIO: DISATTIVO' : 'AUDIO: ATTIVO';
     });
 
     document.getElementById('btn-back-menu')?.addEventListener('click', () => {
-      this.showMenu();
+      this.showMenu(false);
     });
 
     document.getElementById('btn-play-again')?.addEventListener('click', () => {
@@ -222,7 +300,7 @@ export class Game {
     });
 
     document.getElementById('btn-victory-menu')?.addEventListener('click', () => {
-      this.showMenu();
+      this.showMenu(true);
     });
 
     // Cliccando sul canvas in gioco si riaggancia il Pointer Lock
@@ -236,6 +314,7 @@ export class Game {
   }
 
   _syncMenuSelection(idx) {
+    this.selectedWorldIndex = idx;
     const world = this.worlds[idx];
     if (!world) return;
 
@@ -245,7 +324,7 @@ export class Game {
     if (titleEl) titleEl.textContent = world.name;
 
     if (this.ui?.btnPlay) {
-      this.ui.btnPlay.textContent = `GIOCA MONDO ${idx + 1}`;
+      this.ui.btnPlay.textContent = `SCEGLI LIVELLO`;
     }
 
     if (this.ui?.levelGrid) {
@@ -255,6 +334,116 @@ export class Game {
         b.style.borderColor = i === idx ? '#ffca4b' : '';
       });
     }
+  }
+
+  openWorldLevels(worldIdx, initialStageOffset = 0) {
+    const world = this.worlds[worldIdx];
+    if (!world) return;
+
+    this.selectedWorldIndex = worldIdx;
+    this.selectedStageOffset = Math.max(0, Math.min(world.levelCount - 1, initialStageOffset));
+    this.menuView = 'LEVELS';
+
+    let completedInWorld = 0;
+
+    if (this.ui.worldLevelsGrid) {
+      this.ui.worldLevelsGrid.innerHTML = '';
+
+      for (let i = 0; i < world.levelCount; i++) {
+        const globalIdx = world.startLevelIndex + i;
+        const lvl = this.levels[globalIdx];
+        if (!lvl) continue;
+
+        const key = this._getLevelKey(globalIdx);
+        const record = this.savedProgress[key];
+        const isCompleted = Boolean(record?.completed);
+        if (isCompleted) completedInWorld++;
+
+        const totalGems = lvl.gems?.length ?? 0;
+        const bestGems = record?.bestGems ?? 0;
+        const allGemsCollected = totalGems > 0 && bestGems >= totalGems;
+        const bestTimeText =
+          typeof record?.bestTime === 'number' ? this._formatTime(record.bestTime) : '--:--.--';
+
+        const card = document.createElement('button');
+        card.className = 'stage-card';
+        if (isCompleted) card.classList.add('completed');
+        if (i === this.selectedStageOffset) card.classList.add('selected');
+
+        const stageNum = String(i + 1).padStart(2, '0');
+        card.innerHTML = `
+          <div class="stage-header">
+            <span class="stage-num">LIV. ${stageNum}</span>
+            ${isCompleted ? '<span class="stage-badge" title="Livello completato">✓</span>' : ''}
+          </div>
+          <span class="stage-name">${lvl.name}</span>
+          <div class="stage-stats">
+            <span class="stage-gems ${allGemsCollected ? 'complete' : ''}">◆ ${bestGems}/${totalGems}</span>
+            <span class="stage-time ${isCompleted ? 'has-record' : ''}">⏱ ${bestTimeText}</span>
+          </div>
+        `;
+
+        card.addEventListener('mouseenter', () => {
+          this._selectStageCard(i);
+        });
+
+        card.addEventListener('click', () => {
+          this.audio.init();
+          this.startGame(globalIdx, false);
+        });
+
+        this.ui.worldLevelsGrid.appendChild(card);
+      }
+    }
+
+    if (this.ui.levelSelectWorldTag) {
+      this.ui.levelSelectWorldTag.textContent =
+        `MONDO ${String(world.worldNumber).padStart(2, '0')} • ${completedInWorld}/${world.levelCount} COMPLETATI`;
+    }
+    if (this.ui.levelSelectWorldTitle) {
+      this.ui.levelSelectWorldTitle.textContent = world.name;
+    }
+
+    this._selectStageCard(this.selectedStageOffset);
+    this.ui.menu?.classList.add('selecting-levels');
+    this.audio.playTone?.({ type: 'sine', freq: 560, endFreq: 780, duration: 0.1, volume: 0.09 });
+  }
+
+  closeWorldLevels() {
+    this.menuView = 'WORLDS';
+    this.ui.menu?.classList.remove('selecting-levels');
+    this.audio.playTone?.({ type: 'sine', freq: 520, endFreq: 390, duration: 0.09, volume: 0.08 });
+  }
+
+  _selectStageCard(stageOffset) {
+    const world = this.worlds[this.selectedWorldIndex];
+    if (!world) return;
+    this.selectedStageOffset = Math.max(0, Math.min(world.levelCount - 1, stageOffset));
+
+    const cards = this.ui.worldLevelsGrid?.querySelectorAll('.stage-card');
+    cards?.forEach((c, idx) => {
+      c.classList.toggle('selected', idx === this.selectedStageOffset);
+    });
+
+    if (this.ui.btnStartSelectedLevel) {
+      this.ui.btnStartSelectedLevel.textContent = `GIOCA LIVELLO ${this.selectedStageOffset + 1}`;
+    }
+  }
+
+  _stepLevelSelection(delta) {
+    const world = this.worlds[this.selectedWorldIndex];
+    if (!world) return;
+    const count = world.levelCount;
+    const next = (this.selectedStageOffset + delta + count) % count;
+    this._selectStageCard(next);
+    this.audio.playTone?.({ type: 'sine', freq: 520, endFreq: 640, duration: 0.06, volume: 0.07 });
+  }
+
+  _launchSelectedLevel() {
+    const world = this.worlds[this.selectedWorldIndex];
+    if (!world) return;
+    const globalIdx = world.startLevelIndex + this.selectedStageOffset;
+    this.startGame(globalIdx, false);
   }
 
   _bindHandlers() {
@@ -268,8 +457,33 @@ export class Game {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
 
-      // Navigazione Mappa 3D da tastiera
+      // Navigazione Menu (Mappa Mondi 3D & Selezione Livelli)
       if (this.state === 'MENU') {
+        if (this.menuView === 'LEVELS') {
+          if (e.code === 'Escape' || e.code === 'Backspace') {
+            e.preventDefault();
+            this.audio.init();
+            this.closeWorldLevels();
+          } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+            this.audio.init();
+            this._stepLevelSelection(1);
+          } else if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+            this.audio.init();
+            this._stepLevelSelection(-1);
+          } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+            this.audio.init();
+            this._stepLevelSelection(5);
+          } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+            this.audio.init();
+            this._stepLevelSelection(-5);
+          } else if (e.code === 'Enter' || e.code === 'Space') {
+            e.preventDefault();
+            this.audio.init();
+            this._launchSelectedLevel();
+          }
+          return;
+        }
+
         if (e.code === 'ArrowRight' || e.code === 'KeyD') {
           this.audio.init();
           this.worldMap.stepSelection(1);
@@ -277,8 +491,9 @@ export class Game {
           this.audio.init();
           this.worldMap.stepSelection(-1);
         } else if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
           this.audio.init();
-          this.worldMap.launchSelected();
+          this.openWorldLevels(this.worldMap.selectedIndex);
         }
         return;
       }
@@ -294,11 +509,22 @@ export class Game {
     });
   }
 
+  _formatLevelBanner(idx) {
+    const world = this.worlds.find(
+      (w) => idx >= w.startLevelIndex && idx < w.startLevelIndex + w.levelCount
+    );
+    if (world) {
+      const stage = idx - world.startLevelIndex + 1;
+      return `MONDO ${world.worldNumber} • LIVELLO ${stage}: ${this.levels[idx].name}`;
+    }
+    return `LIVELLO ${idx + 1}: ${this.levels[idx].name}`;
+  }
+
   startGame(levelIndex, resetTimer = false) {
     if (resetTimer) {
       this.speedrunTime = 0;
-      this.levelGemsRecord.fill(0);
     }
+    this.levelTime = 0;
 
     // Nasconde la mappa 3D e mostra livello + personaggio
     this.worldMap.setVisible(false);
@@ -313,14 +539,15 @@ export class Game {
     this._updateLevelHUD();
 
     this.state = 'PLAYING';
-    this.ui.menu?.classList.remove('active');
+    this.menuView = 'WORLDS';
+    this.ui.menu?.classList.remove('active', 'selecting-levels');
     this.ui.pause?.classList.remove('active');
     this.ui.victory?.classList.remove('active');
     this.ui.hud?.classList.add('visible');
 
     this.input.clearTransient();
     this.input.requestLock();
-    this.showToast(`MONDO ${levelIndex + 1}: ${this.levels[levelIndex].name}`);
+    this.showToast(this._formatLevelBanner(levelIndex));
   }
 
   pauseGame() {
@@ -336,7 +563,7 @@ export class Game {
     this.input.requestLock();
   }
 
-  showMenu() {
+  showMenu(openLevelsForCurrentWorld = false) {
     this.state = 'MENU';
     this.input.exitLock();
     this.particles.clear();
@@ -347,7 +574,22 @@ export class Game {
     this.player.dropShadow.visible = false;
     if (this.player.echoRoot) this.player.echoRoot.visible = false;
     this.worldMap.setVisible(true);
-    this._syncMenuSelection(this.worldMap.selectedIndex);
+
+    const currentLvlIdx = this.levelManager.currentIndex;
+    const currentWorldIdx = this.worlds.findIndex(
+      (w) => currentLvlIdx >= w.startLevelIndex && currentLvlIdx < w.startLevelIndex + w.levelCount
+    );
+
+    if (openLevelsForCurrentWorld && currentWorldIdx >= 0) {
+      this.worldMap.selectNode(currentWorldIdx, false);
+      this._syncMenuSelection(currentWorldIdx);
+      const stageOffset = currentLvlIdx - this.worlds[currentWorldIdx].startLevelIndex;
+      this.openWorldLevels(currentWorldIdx, stageOffset);
+    } else {
+      this.menuView = 'WORLDS';
+      this.ui.menu?.classList.remove('selecting-levels');
+      this._syncMenuSelection(this.worldMap.selectedIndex);
+    }
 
     this.ui.hud?.classList.remove('visible');
     this.ui.pause?.classList.remove('active');
@@ -493,13 +735,14 @@ export class Game {
 
     if (this.state === 'PLAYING') {
       this.speedrunTime += dt;
+      this.levelTime += dt;
 
       if (this.input.consumeRespawn()) {
         this.player.respawn(this.particles, this.audio, false);
         this.showToast('RESPAWN AL CHECKPOINT');
       }
 
-      this.levelManager.update(dt, this.particles, this.player);
+      this.levelManager.update(dt, this.particles, this.player, this.audio);
       this.player.update(
         dt,
         this.input,
@@ -524,15 +767,21 @@ export class Game {
         },
         onLevelComplete: () => {
           const idx = this.levelManager.currentIndex;
-          this.levelGemsRecord[idx] = Math.max(this.levelGemsRecord[idx], this.levelManager.collectedGems);
+          const collected = this.levelManager.collectedGems;
+
+          // Salva nel localStorage completamento, gemme prese al traguardo e best time del livello
+          this.levelGemsRecord[idx] = Math.max(this.levelGemsRecord[idx], collected);
+          this._saveLevelCompletion(idx, collected, this.levelTime);
+
           if (idx + 1 < this.levels.length) {
             this.particles.clear();
+            this.levelTime = 0;
             this.levelManager.loadLevel(idx + 1, this.player);
             this.camYaw = 0;
             this.camPitch = 0.34;
             this._snapCameraToPlayer();
             this._updateLevelHUD();
-            this.showToast(`MONDO ${idx + 2}: ${this.levels[idx + 1].name}`);
+            this.showToast(this._formatLevelBanner(idx + 1));
           } else {
             this.showVictory();
           }
@@ -543,7 +792,7 @@ export class Game {
       this._updateCamera(dt);
       this._updateSunShadowTracking(this.player.pos);
 
-      this.ui.timer.textContent = this._formatTime(this.speedrunTime);
+      this.ui.timer.textContent = this._formatTime(this.levelTime);
       const dashRatio = this.player.getDashReadyRatio();
       this.ui.dashFill.style.width = `${Math.round(dashRatio * 100)}%`;
       this.ui.dashFill.classList.toggle('charging', dashRatio < 1);

@@ -58,9 +58,10 @@
   <div id="crosshair"></div>
   <div id="toast">CHECKPOINT ATTIVATO</div>
 
- <!-- Start Screen -->
+  <!-- Start Screen (Mappa Mondi 3D + Selezione Livelli) -->
   <div class="overlay active" id="menu-overlay">
-    <div class="menu-bottom">
+    <!-- Fase 1: Selezione Mondo -->
+    <div class="menu-bottom" id="menu-world-view">
       <div class="menu-header">
         <span class="menu-brand">AETHERIA</span>
         <span class="menu-sep">•</span>
@@ -68,11 +69,32 @@
       </div>
 
       <h2 id="menu-world-title" class="menu-world-title">Rovine Solari</h2>
-      <p class="menu-hint">Clicca un'isola o usa ← → per scegliere • Trascina per ruotare • Invio per giocare</p>
+      <p class="menu-hint">Clicca un'isola o usa ← → per scegliere • Trascina per ruotare • Invio per i livelli</p>
 
       <div class="menu-controls-bar">
         <div class="level-grid" id="level-grid"></div>
-        <button class="btn-primary btn-play-compact" id="btn-play">GIOCA MONDO 1</button>
+        <button class="btn-primary btn-play-compact" id="btn-play">SCEGLI LIVELLO</button>
+      </div>
+    </div>
+
+    <!-- Fase 2: Selezione Livello del Mondo Selezionato -->
+    <div class="level-select-backdrop" id="level-select-view">
+      <div class="panel level-select-panel">
+        <div class="level-select-topbar">
+          <button class="btn-secondary btn-back-worlds" id="btn-back-worlds">← CAMBIA MONDO</button>
+          <span class="eyebrow" id="level-select-world-tag">MONDO 01</span>
+        </div>
+
+        <h2 class="level-select-title" id="level-select-world-title">Rovine Solari</h2>
+        <p class="level-select-subtitle" id="level-select-world-subtitle">
+          Seleziona il livello da affrontare • Usa ← → ↑ ↓ e Invio • ESC per tornare ai mondi
+        </p>
+
+        <div class="world-levels-grid" id="world-levels-grid"></div>
+
+        <div class="btn-row" style="margin-top: 18px;">
+          <button class="btn-primary" id="btn-start-selected-level">GIOCA LIVELLO 1</button>
+        </div>
       </div>
     </div>
   </div>
@@ -88,6 +110,7 @@
       <div class="btn-row" style="flex-direction: column;">
         <button class="btn-primary" id="btn-resume">RIPRENDI</button>
         <button class="btn-secondary" id="btn-restart-level">RICOMINCIA LIVELLO</button>
+        <button class="btn-secondary" id="btn-pause-level-select">SELEZIONA LIVELLO</button>
         <button class="btn-secondary" id="btn-toggle-audio">AUDIO: ATTIVO</button>
         <button class="btn-secondary" id="btn-back-menu">MENU PRINCIPALE</button>
       </div>

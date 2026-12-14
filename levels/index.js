@@ -43,6 +43,15 @@ import { level4_9 } from './level4_9.js';
 import { level4_10 } from './level4_10.js';
 
 import { level5 } from './level5.js';
+import { level5_2 } from './level5_2.js';
+import { level5_3 } from './level5_3.js';
+import { level5_4 } from './level5_4.js';
+import { level5_5 } from './level5_5.js';
+import { level5_6 } from './level5_6.js';
+import { level5_7 } from './level5_7.js';
+import { level5_8 } from './level5_8.js';
+import { level5_9 } from './level5_9.js';
+import { level5_10 } from './level5_10.js';
 
 export const WORLD1_LEVELS = [
   level1,
@@ -96,12 +105,25 @@ export const WORLD4_LEVELS = [
   level4_10
 ];
 
+export const WORLD5_LEVELS = [
+  level5,
+  level5_2,
+  level5_3,
+  level5_4,
+  level5_5,
+  level5_6,
+  level5_7,
+  level5_8,
+  level5_9,
+  level5_10
+];
+
 export const LEVELS = [
   ...WORLD1_LEVELS,
   ...WORLD2_LEVELS,
   ...WORLD3_LEVELS,
   ...WORLD4_LEVELS,
-  level5
+  ...WORLD5_LEVELS
 ];
 
 const W2_START = WORLD1_LEVELS.length;
@@ -142,7 +164,7 @@ export const WORLDS = [
     worldNumber: 5,
     name: level5.name,
     startLevelIndex: W5_START,
-    levelCount: 1,
-    theme: level5.theme
+    levelCount: WORLD5_LEVELS.length,
+    theme: level5_2.theme
   }
 ];

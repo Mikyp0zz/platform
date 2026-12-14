@@ -36,6 +36,15 @@ export class LevelManager {
     this.twilightBeams = [];
     this.shadowEchoConfig = null;
     this.shadowEchoZones = [];
+
+    // Meccaniche Santuario Solare
+    this.updrafts = [];
+    this.solarRings = [];
+    this.celestialPrisms = [];
+    this.lightBridges = [];
+    this.judgmentColumns = [];
+    this.dawnBells = [];
+
     this.hazards = [];
     this.gems = [];
     this.checkpoints = [];
@@ -50,10 +59,6 @@ export class LevelManager {
     this.levels = levels;
   }
 
-  /**
-   * Carica un livello tramite indice (da `this.levels`) oppure passando
-   * direttamente l'oggetto di configurazione del livello.
-   */
   loadLevel(levelOrIndex, player) {
     this._clear();
     this.time = 0;
@@ -74,7 +79,6 @@ export class LevelManager {
 
     this.killY = cfg.killY ?? -12;
 
-    // Atmosfera & illuminazione (con fallback per chiavi omesse)
     const t = { ...DEFAULT_THEME, ...(cfg.theme || {}) };
     this.skyMat.uniforms.topColor.value.setHex(t.skyTop);
     this.skyMat.uniforms.bottomColor.value.setHex(t.skyBottom);
@@ -83,12 +87,10 @@ export class LevelManager {
     this.hemiLight.color.setHex(t.hemiSky);
     this.hemiLight.groundColor.setHex(t.hemiGround);
 
-    // Materiali tema
     const stoneMat = new THREE.MeshStandardMaterial({ color: t.stone, roughness: 0.72, metalness: 0.08 });
     const trimMat = new THREE.MeshStandardMaterial({ color: t.trim, roughness: 0.35, metalness: 0.45 });
     const moveMat = new THREE.MeshStandardMaterial({ color: t.moving, roughness: 0.3, metalness: 0.4 });
     const underMat = new THREE.MeshStandardMaterial({ color: 0x262d3f, roughness: 0.85 });
-
 
     const platforms = cfg.platforms ?? [];
     const jumpPads = cfg.jumpPads ?? [];
@@ -118,7 +120,6 @@ export class LevelManager {
       const platGroup = new THREE.Group();
       platGroup.position.set(x, centerY, z);
 
-      // Corpo pietra principale
       const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), p.move ? moveMat : stoneMat);
       base.castShadow = true;
       base.receiveShadow = true;
@@ -135,7 +136,6 @@ export class LevelManager {
               ? stoneMat
               : trimMat;
 
-      // Cornice superiore stilizzata (ghiaccio lucido / neve soffice / pietra)
       const cap = new THREE.Mesh(
         new THREE.BoxGeometry(w + 0.14, capHeight, d + 0.14),
         capMat
@@ -145,7 +145,6 @@ export class LevelManager {
       cap.receiveShadow = true;
       platGroup.add(cap);
 
-      // Cristallo/base conica inferiore per effetto "isola sospesa"
       if (!p.move && h >= 2) {
         const cone = new THREE.Mesh(
           new THREE.ConeGeometry(Math.min(w, d) * 0.45, Math.min(w, d) * 0.65, 4),
@@ -273,7 +272,7 @@ export class LevelManager {
       });
     }
 
-    // 3b. Crateri Lavici (verticali e strutture laterali non calpestabili)
+    // 3b. Crateri Lavici
     const craters = cfg.craters ?? [];
     if (craters.length > 0) {
       const craterRockMat = new THREE.MeshStandardMaterial({
@@ -322,7 +321,6 @@ export class LevelManager {
         let magmaCore;
 
         if (isVertical) {
-          // Cratere a cono vulcanico sulla superficie della piattaforma
           crGroup.position.set(x, y, z);
 
           const cone = new THREE.Mesh(
@@ -349,17 +347,14 @@ export class LevelManager {
 
           muzzlePos.set(x, y + 0.45, z);
         } else {
-          // Bocca lavica ancorata al lato della piattaforma (tetto spiovente non calpestabile)
           const mountX = x + dir.x * 0.42;
           const mountY = y + 0.15;
           const mountZ = z + dir.z * 0.42;
           crGroup.position.set(mountX, mountY, mountZ);
 
-          // Orienta l'asse +Z locale lungo `dir`
           const yaw = Math.atan2(dir.x, dir.z);
           crGroup.rotation.y = yaw;
 
-          // Mensola rocciosa ancorata al fianco della piattaforma
           const bracket = new THREE.Mesh(
             new THREE.BoxGeometry(0.95, 1.05, 0.85),
             craterRockMat
@@ -368,7 +363,6 @@ export class LevelManager {
           bracket.castShadow = true;
           crGroup.add(bracket);
 
-          // Cuspide superiore inclinata per impedire visivamente di camminarci sopra
           const roof = new THREE.Mesh(
             new THREE.ConeGeometry(0.68, 0.72, 4),
             craterRockMat
@@ -378,7 +372,6 @@ export class LevelManager {
           roof.castShadow = true;
           crGroup.add(roof);
 
-          // Ugello orizzontale sporgente
           const nozzle = new THREE.Mesh(
             new THREE.CylinderGeometry(0.38, 0.48, 0.48, 10),
             craterRockMat
@@ -399,7 +392,6 @@ export class LevelManager {
           );
         }
 
-        // Gruppo del getto di lava (nascosto finché il cratere non erutta)
         const streamGroup = new THREE.Group();
         streamGroup.position.copy(muzzlePos);
         streamGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
@@ -445,13 +437,13 @@ export class LevelManager {
       });
     }
 
-    // 3c. Eco del Crepuscolo (livello intero o sezioni specifiche della torre)
+    // 3c. Eco del Crepuscolo
     this.shadowEchoConfig = cfg.shadowEcho
       ? (typeof cfg.shadowEcho === 'object' ? cfg.shadowEcho : { enabled: true, delay: 0.4 })
       : null;
     this.shadowEchoZones = cfg.shadowEchoZones ?? [];
 
-    // 3d. Varchi d'Ombra (Mini-portali accoppiati pavimento/muro)
+    // 3d. Varchi d'Ombra
     const shadowPortals = cfg.shadowPortals ?? [];
     if (shadowPortals.length > 0) {
       const buildPortalNode = (nodeCfg, pairColor) => {
@@ -517,7 +509,7 @@ export class LevelManager {
       });
     }
 
-    // 3e. Piattaforme d'Eclissi & Fari Crepuscolari (Luce contro Ombra)
+    // 3e. Piattaforme d'Eclissi & Fari Crepuscolari
     const eclipsePlatforms = cfg.eclipsePlatforms ?? [];
     if (eclipsePlatforms.length > 0) {
       eclipsePlatforms.forEach((ep) => {
@@ -641,6 +633,657 @@ export class LevelManager {
       });
     }
 
+    // =========================================================================
+    // MECCANICHE DEL SANTUARIO SOLARE (MONDO 5)
+    // =========================================================================
+
+    // 3f. Correnti Ascensionali (Updrafts)
+    const updrafts = cfg.updrafts ?? [];
+    if (updrafts.length > 0) {
+      const baseRingMat = new THREE.MeshStandardMaterial({
+        color: 0xffdf73,
+        emissive: 0xffb703,
+        emissiveIntensity: 1.5,
+        roughness: 0.25
+      });
+
+      updrafts.forEach((ud, idx) => {
+        const [x, baseY, z] = ud.pos;
+        const radius = ud.radius ?? 2.5;
+        const height = ud.height ?? 14;
+        const force = ud.force ?? 56;
+        const maxSpeed = ud.maxSpeed ?? 15.0;
+
+        const udGroup = new THREE.Group();
+        udGroup.position.set(x, baseY, z);
+
+        // Runa base
+        const baseRing = new THREE.Mesh(
+          new THREE.TorusGeometry(radius * 0.88, 0.08, 8, 28),
+          baseRingMat
+        );
+        baseRing.rotation.x = Math.PI / 2;
+        baseRing.position.y = 0.08;
+        udGroup.add(baseRing);
+
+        // Colonna traslucida di vento dorato
+        const colMat = new THREE.MeshBasicMaterial({
+          color: 0xffe89e,
+          transparent: true,
+          opacity: 0.11,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending
+        });
+        const column = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius * 0.92, radius * 0.82, height, 20, 1, true),
+          colMat
+        );
+        column.position.y = height * 0.5;
+        udGroup.add(column);
+
+        // Anelli ascendenti animati
+        const windRings = [];
+        for (let r = 0; r < 4; r++) {
+          const rMat = new THREE.MeshBasicMaterial({
+            color: r % 2 === 0 ? 0xfff3b0 : 0x72efdd,
+            transparent: true,
+            opacity: 0.45,
+            depthWrite: false
+          });
+          const wRing = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.78, 0.045, 6, 24), rMat);
+          wRing.rotation.x = Math.PI / 2;
+          udGroup.add(wRing);
+          windRings.push({ mesh: wRing, mat: rMat, offset: r / 4 });
+        }
+
+        this.group.add(udGroup);
+
+        this.updrafts.push({
+          pos: new THREE.Vector3(x, baseY, z),
+          radius,
+          height,
+          force,
+          maxSpeed,
+          windRings,
+          particleAcc: idx * 0.07
+        });
+      });
+    }
+
+    // 3g. Anelli del Firmamento (Solar Rings)
+    const solarRings = cfg.solarRings ?? [];
+    if (solarRings.length > 0) {
+      const goldRingMat = new THREE.MeshStandardMaterial({
+        color: 0xffd166,
+        emissive: 0xff9f1c,
+        emissiveIntensity: 1.5,
+        metalness: 0.75,
+        roughness: 0.2
+      });
+      const coreRingMat = new THREE.MeshStandardMaterial({
+        color: 0x72efdd,
+        emissive: 0x38e8ff,
+        emissiveIntensity: 1.9,
+        roughness: 0.15
+      });
+
+      solarRings.forEach((sr, idx) => {
+        const [x, y, z] = sr.pos;
+        const dirArr = sr.dir ?? [0, 0.25, -1];
+        const dir = new THREE.Vector3(...dirArr).normalize();
+        const radius = sr.radius ?? 2.25;
+        const rawSpeed = sr.speed ?? 27.5;
+        const speed = sr.exactSpeed ? rawSpeed : rawSpeed * 0.68;
+        const dashMultiplier = sr.dashMultiplier ?? 1.22;
+
+        const ringGroup = new THREE.Group();
+        ringGroup.position.set(x, y, z);
+        // Orienta l'asse +Z locale dell'anello lungo la direzione di lancio `dir`
+        ringGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+
+        const outerTorus = new THREE.Mesh(
+          new THREE.TorusGeometry(radius, 0.15, 12, 32),
+          goldRingMat
+        );
+        ringGroup.add(outerTorus);
+
+        const innerTorus = new THREE.Mesh(
+          new THREE.TorusGeometry(radius * 0.78, 0.07, 10, 28),
+          coreRingMat
+        );
+        ringGroup.add(innerTorus);
+
+        // Ali direzionali e punte che indicano la traiettoria di spinta
+        const finGeo = new THREE.ConeGeometry(0.24, 0.85, 4);
+        finGeo.rotateX(Math.PI / 2);
+        const finPositions = [
+          [radius + 0.22, 0, 0.2],
+          [-(radius + 0.22), 0, 0.2],
+          [0, radius + 0.22, 0.2],
+          [0, -(radius + 0.22), 0.2]
+        ];
+        finPositions.forEach(([fx, fy, fz]) => {
+          const fin = new THREE.Mesh(finGeo, goldRingMat);
+          fin.position.set(fx, fy, fz);
+          ringGroup.add(fin);
+        });
+
+        // Velo interno traslucido
+        const portalDisc = new THREE.Mesh(
+          new THREE.CircleGeometry(radius * 0.74, 24),
+          new THREE.MeshBasicMaterial({
+            color: 0xffea9f,
+            transparent: true,
+            opacity: 0.16,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
+          })
+        );
+        ringGroup.add(portalDisc);
+
+        this.group.add(ringGroup);
+
+        this.solarRings.push({
+          mesh: ringGroup,
+          outerTorus,
+          innerTorus,
+          pos: new THREE.Vector3(x, y, z),
+          dir,
+          radius,
+          speed,
+          dashMultiplier,
+          cooldown: 0,
+          pulseAnim: 0,
+          phase: idx * 0.9
+        });
+      });
+    }
+
+    // 3h. Sentieri di Luce Rifratta (Ponti Eterei) & Prismi Celesti
+    const lightBridges = cfg.lightBridges ?? [];
+    if (lightBridges.length > 0) {
+      lightBridges.forEach((lb) => {
+        const [w, h, d] = lb.size;
+        const [x, topY, z] = lb.pos;
+        const centerY = topY - h / 2;
+
+        const bridgeGroup = new THREE.Group();
+        bridgeGroup.position.set(x, centerY, z);
+
+        const bodyMat = new THREE.MeshStandardMaterial({
+          color: 0xfff3b0,
+          emissive: 0xffb703,
+          emissiveIntensity: 0.4,
+          transparent: true,
+          opacity: 0.16,
+          roughness: 0.2,
+          metalness: 0.15
+        });
+        const borderMat = new THREE.MeshBasicMaterial({
+          color: 0x72efdd,
+          transparent: true,
+          opacity: 0.42
+        });
+
+        const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
+        base.receiveShadow = true;
+        bridgeGroup.add(base);
+
+        // Cornice eterea per rendere leggibile il ponte anche quando è spento
+        const edges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)),
+          borderMat
+        );
+        bridgeGroup.add(edges);
+
+        this.group.add(bridgeGroup);
+
+        const solidObj = {
+          mesh: bridgeGroup,
+          basePos: new THREE.Vector3(x, centerY, z),
+          size: new THREE.Vector3(w, h, d),
+          move: lb.move || null,
+          surface: 'normal',
+          disabled: true,
+          delta: new THREE.Vector3(),
+          box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
+        };
+        this._updateSolidBox(solidObj);
+        this.solids.push(solidObj);
+
+        this.lightBridges.push({
+          solid: solidObj,
+          bodyMat,
+          borderMat,
+          litGrace: 0
+        });
+      });
+    }
+
+    const celestialPrisms = cfg.celestialPrisms ?? [];
+    if (celestialPrisms.length > 0) {
+      const pedMat = new THREE.MeshStandardMaterial({ color: 0xf8f9fa, roughness: 0.45, metalness: 0.25 });
+      const goldTrimMat = new THREE.MeshStandardMaterial({
+        color: 0xffd166,
+        emissive: 0xe09f3e,
+        emissiveIntensity: 0.6,
+        metalness: 0.75,
+        roughness: 0.25
+      });
+
+      celestialPrisms.forEach((cp, idx) => {
+        const [x, y, z] = cp.pos;
+        const yaw = cp.yaw ?? Math.PI;
+        const beamLength = cp.beamLength ?? 28;
+        const beamWidth = cp.beamWidth ?? 2.3;
+        const rotateSpeed = cp.rotateSpeed ?? 0;
+        const sweepRange = cp.sweepRange ?? 0;
+        const sweepSpeed = cp.sweepSpeed ?? 1.0;
+        const phase = cp.phase ?? idx * 0.5;
+        const stepAngle = cp.stepAngle ?? Math.PI / 2;
+
+        const prismGroup = new THREE.Group();
+        prismGroup.position.set(x, y, z);
+
+        // Base ornamentale del prisma
+        const basePedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.82, 1.3, 8), pedMat);
+        basePedestal.position.y = -0.9;
+        basePedestal.castShadow = true;
+        prismGroup.add(basePedestal);
+
+        const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.06, 8, 24), goldTrimMat);
+        haloRing.rotation.x = Math.PI / 2;
+        prismGroup.add(haloRing);
+
+        // Cristallo prismatico rotante
+        const crystalMat = new THREE.MeshStandardMaterial({
+          color: 0xfff3b0,
+          emissive: 0xffca3a,
+          emissiveIntensity: 1.5,
+          roughness: 0.1,
+          metalness: 0.3
+        });
+        const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.72, 0), crystalMat);
+        crystal.scale.set(0.85, 1.35, 0.85);
+        prismGroup.add(crystal);
+
+        // Fascio di luce solare rifratta
+        const beamPivot = new THREE.Group();
+        beamPivot.rotation.y = yaw;
+
+        const beamGeo = new THREE.BoxGeometry(beamWidth * 0.78, 0.32, beamLength);
+        beamGeo.translate(0, 0, beamLength * 0.5);
+        const beamMat = new THREE.MeshBasicMaterial({
+          color: 0xffe066,
+          transparent: true,
+          opacity: 0.34,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending
+        });
+        const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+        beamPivot.add(beamMesh);
+
+        const coreRayGeo = new THREE.CylinderGeometry(0.16, 0.24, beamLength, 10);
+        coreRayGeo.rotateX(Math.PI / 2);
+        coreRayGeo.translate(0, 0, beamLength * 0.5);
+        const coreRay = new THREE.Mesh(
+          coreRayGeo,
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.62,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
+          })
+        );
+        beamPivot.add(coreRay);
+        prismGroup.add(beamPivot);
+
+        this.group.add(prismGroup);
+
+        // Altare interattivo opzionale per ruotare il prisma di 90° con Schianto o Dash
+        let altar = null;
+        if (cp.altarPos) {
+          const [ax, ay, az] = cp.altarPos;
+          const altarGroup = new THREE.Group();
+          altarGroup.position.set(ax, ay, az);
+
+          const dialBase = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.25, 0.34, 8), pedMat);
+          dialBase.position.y = 0.17;
+          dialBase.receiveShadow = true;
+          altarGroup.add(dialBase);
+
+          const dialPlateMat = new THREE.MeshStandardMaterial({
+            color: 0x72efdd,
+            emissive: 0x38e8ff,
+            emissiveIntensity: 1.3,
+            roughness: 0.2
+          });
+          const dialPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.12, 8), dialPlateMat);
+          dialPlate.position.y = 0.36;
+          altarGroup.add(dialPlate);
+
+          const pointer = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 1.15), goldTrimMat);
+          pointer.position.y = 0.44;
+          altarGroup.add(pointer);
+
+          this.group.add(altarGroup);
+          altar = {
+            pos: new THREE.Vector3(ax, ay, az),
+            dialPlate,
+            pointer,
+            flashAnim: 0
+          };
+        }
+
+        this.celestialPrisms.push({
+          pos: new THREE.Vector3(x, y, z),
+          crystal,
+          haloRing,
+          beamPivot,
+          baseYaw: yaw,
+          currentYaw: yaw,
+          targetYaw: yaw,
+          beamLength,
+          beamWidth,
+          rotateSpeed,
+          sweepRange,
+          sweepSpeed,
+          phase,
+          stepAngle,
+          altar,
+          altarCooldown: 0
+        });
+      });
+    }
+
+    // 3i. Colonne di Giudizio Solare (Fasci Radianti dal Cielo)
+    const judgmentColumns = cfg.judgmentColumns ?? [];
+    if (judgmentColumns.length > 0) {
+      judgmentColumns.forEach((jc, idx) => {
+        const [bx, by, bz] = jc.pos;
+        const radius = jc.radius ?? 1.85;
+        const height = jc.height ?? 24;
+        const interval = jc.interval ?? 3.4;
+        const warning = jc.warning ?? 1.2;
+        const duration = jc.duration ?? 1.0;
+        const phase = jc.phase ?? idx * 0.65;
+        const continuous = Boolean(jc.continuous);
+
+        const colGroup = new THREE.Group();
+        colGroup.position.set(bx, by, bz);
+
+        // Cerchio di preavviso sul pavimento del tempio
+        const outerFloorRing = new THREE.Mesh(
+          new THREE.RingGeometry(radius * 0.88, radius * 1.02, 32),
+          new THREE.MeshBasicMaterial({
+            color: 0xffd166,
+            transparent: true,
+            opacity: 0.55,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          })
+        );
+        outerFloorRing.rotation.x = -Math.PI / 2;
+        outerFloorRing.position.y = 0.05;
+        colGroup.add(outerFloorRing);
+
+        const innerShrinkRing = new THREE.Mesh(
+          new THREE.RingGeometry(0.15, radius * 0.92, 32),
+          new THREE.MeshBasicMaterial({
+            color: 0xff9f1c,
+            transparent: true,
+            opacity: 0.35,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          })
+        );
+        innerShrinkRing.rotation.x = -Math.PI / 2;
+        innerShrinkRing.position.y = 0.06;
+        colGroup.add(innerShrinkRing);
+
+        // Sottile raggio guida in fase di preavviso
+        const guideRay = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14, 0.14, height, 12, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: 0xffe066,
+            transparent: true,
+            opacity: 0.32,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
+          })
+        );
+        guideRay.position.y = height * 0.5;
+        guideRay.visible = false;
+        colGroup.add(guideRay);
+
+        // Colonna solare concentrata attiva
+        const pillarGroup = new THREE.Group();
+        pillarGroup.visible = continuous;
+
+        const coreBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius * 0.58, radius * 0.62, height, 18),
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.88,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
+          })
+        );
+        coreBeam.position.y = height * 0.5;
+        pillarGroup.add(coreBeam);
+
+        const outerBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius * 0.98, radius * 1.04, height, 22, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: 0xffb703,
+            transparent: true,
+            opacity: 0.48,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
+          })
+        );
+        outerBeam.position.y = height * 0.5;
+        pillarGroup.add(outerBeam);
+
+        colGroup.add(pillarGroup);
+        this.group.add(colGroup);
+
+        this.judgmentColumns.push({
+          mesh: colGroup,
+          basePos: new THREE.Vector3(bx, by, bz),
+          pos: new THREE.Vector3(bx, by, bz),
+          outerFloorRing,
+          innerShrinkRing,
+          guideRay,
+          pillarGroup,
+          outerBeam,
+          radius,
+          height,
+          interval,
+          warning,
+          duration,
+          phase,
+          continuous,
+          move: jc.move || null,
+          isActive: continuous,
+          sparkAcc: 0
+        });
+      });
+    }
+
+    // 3j. Campane dell'Alba (Risonanza Armonica & Gradini di Luce Pura)
+    const dawnBells = cfg.dawnBells ?? [];
+    if (dawnBells.length > 0) {
+      const archMat = new THREE.MeshStandardMaterial({ color: 0xf8f9fa, roughness: 0.45, metalness: 0.25 });
+      const bellGoldMat = new THREE.MeshStandardMaterial({
+        color: 0xffd166,
+        emissive: 0xe09f3e,
+        emissiveIntensity: 0.75,
+        metalness: 0.85,
+        roughness: 0.18
+      });
+
+      dawnBells.forEach((db) => {
+        const [bx, by, bz] = db.pos;
+        const duration = db.duration ?? 6.5;
+
+        const bellFrame = new THREE.Group();
+        bellFrame.position.set(bx, by, bz);
+
+        // Arcata sospesa sopra la campana
+        const topBeam = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.28, 0.42), archMat);
+        topBeam.position.y = 1.15;
+        topBeam.castShadow = true;
+        bellFrame.add(topBeam);
+
+        const sidePillarL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.5, 0.36), archMat);
+        sidePillarL.position.set(-1.05, 0.45, 0);
+        bellFrame.add(sidePillarL);
+
+        const sidePillarR = sidePillarL.clone();
+        sidePillarR.position.x = 1.05;
+        bellFrame.add(sidePillarR);
+
+        // Corpo della campana oscillante
+        const bellPivot = new THREE.Group();
+        bellPivot.position.y = 0.95;
+
+        const bellBody = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.42, 0.82, 1.15, 18, 1, true),
+          bellGoldMat
+        );
+        bellBody.position.y = -0.62;
+        bellBody.castShadow = true;
+        bellPivot.add(bellBody);
+
+        const bellCrown = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 10), bellGoldMat);
+        bellCrown.position.y = -0.05;
+        bellPivot.add(bellCrown);
+
+        const clapper = new THREE.Mesh(
+          new THREE.SphereGeometry(0.18, 10, 10),
+          new THREE.MeshBasicMaterial({ color: 0x72efdd })
+        );
+        clapper.position.y = -1.25;
+        bellPivot.add(clapper);
+
+        bellFrame.add(bellPivot);
+
+        // Runa bersaglio attorno alla campana
+        const targetHalo = new THREE.Mesh(
+          new THREE.TorusGeometry(1.18, 0.05, 8, 28),
+          new THREE.MeshBasicMaterial({ color: 0x72efdd, transparent: true, opacity: 0.55 })
+        );
+        targetHalo.position.y = 0.15;
+        bellFrame.add(targetHalo);
+
+        this.group.add(bellFrame);
+
+        // Piedistallo opzionale a terra (attivabile con Schianto)
+        let pedestal = null;
+        if (db.pedestalPos) {
+          const [px, py, pz] = db.pedestalPos;
+          const pedGroup = new THREE.Group();
+          pedGroup.position.set(px, py, pz);
+
+          const pedBase = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.34, 8), archMat);
+          pedBase.position.y = 0.17;
+          pedBase.receiveShadow = true;
+          pedGroup.add(pedBase);
+
+          const runeCoreMat = new THREE.MeshStandardMaterial({
+            color: 0xffd166,
+            emissive: 0xff9f1c,
+            emissiveIntensity: 1.3
+          });
+          const runeCore = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.08, 8, 24), runeCoreMat);
+          runeCore.rotation.x = Math.PI / 2;
+          runeCore.position.y = 0.38;
+          pedGroup.add(runeCore);
+
+          this.group.add(pedGroup);
+          pedestal = {
+            pos: new THREE.Vector3(px, py, pz),
+            runeCore
+          };
+        }
+
+        // Gradini di luce pura associati alla campana
+        const steps = (db.steps ?? []).map((st, sIdx) => {
+          const [sw, sh, sd] = st.size ?? [3.2, 0.5, 3.0];
+          const [sx, sTopY, sz] = st.pos;
+          const sCenterY = sTopY - sh / 2;
+
+          const stepGroup = new THREE.Group();
+          stepGroup.position.set(sx, sCenterY, sz);
+
+          const stepMat = new THREE.MeshStandardMaterial({
+            color: 0xfff8d6,
+            emissive: 0x72efdd,
+            emissiveIntensity: 0.9,
+            transparent: true,
+            opacity: 0.12,
+            roughness: 0.15
+          });
+          const edgeMat = new THREE.MeshBasicMaterial({
+            color: 0xffd166,
+            transparent: true,
+            opacity: 0.38
+          });
+
+          const mesh = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sd), stepMat);
+          mesh.receiveShadow = true;
+          stepGroup.add(mesh);
+
+          const edges = new THREE.LineSegments(
+            new THREE.EdgesGeometry(new THREE.BoxGeometry(sw, sh, sd)),
+            edgeMat
+          );
+          stepGroup.add(edges);
+
+          this.group.add(stepGroup);
+
+          const solidObj = {
+            mesh: stepGroup,
+            basePos: new THREE.Vector3(sx, sCenterY, sz),
+            size: new THREE.Vector3(sw, sh, sd),
+            move: st.move || null,
+            surface: 'normal',
+            disabled: true,
+            delta: new THREE.Vector3(),
+            box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
+          };
+          this._updateSolidBox(solidObj);
+          this.solids.push(solidObj);
+
+          return {
+            solid: solidObj,
+            stepMat,
+            edgeMat,
+            delay: sIdx * 0.08,
+            materialized: false
+          };
+        });
+
+        this.dawnBells.push({
+          pos: new THREE.Vector3(bx, by, bz),
+          bellPivot,
+          targetHalo,
+          pedestal,
+          steps,
+          duration,
+          activeTimer: 0,
+          ringAnim: 0,
+          cooldown: 0
+        });
+      });
+    }
+
     // 4. Gemme Collezionabili
     if (gems.length > 0) {
       const gemGeo = new THREE.OctahedronGeometry(0.42, 0);
@@ -713,7 +1356,7 @@ export class LevelManager {
       });
     });
 
-    // 6. Portale di Fine Livello (opzionale per livelli di test/sandbox)
+    // 6. Portale di Fine Livello
     if (cfg.portal) {
       const [px, py, pz] = cfg.portal;
       const portalGroup = new THREE.Group();
@@ -774,7 +1417,7 @@ export class LevelManager {
       };
     }
 
-    // 7. Scenografia procedurale adattata ai limiti del livello
+    // 7. Scenografia procedurale
     if (cfg.scenery !== false) {
       this._buildScenery(cfg, stoneMat, trimMat);
     }
@@ -811,6 +1454,7 @@ export class LevelManager {
 
     const points = [];
     (cfg.platforms ?? []).forEach((p) => points.push(p.pos));
+    (cfg.lightBridges ?? []).forEach((b) => points.push(b.pos));
     if (cfg.spawn) points.push(cfg.spawn);
     if (cfg.portal) points.push(cfg.portal);
 
@@ -845,15 +1489,18 @@ export class LevelManager {
     const centerX = (bounds.minX + bounds.maxX) * 0.5;
     const halfWidthX = Math.max(24, (bounds.maxX - bounds.minX) * 0.5 + 8);
     const spanY = Math.max(20, bounds.maxY - bounds.minY);
+    const isDivine = Boolean(cfg.theme?.divine);
 
     const cloudMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: isDivine ? 0xfffdf5 : 0xffffff,
+      emissive: isDivine ? 0xffdf8e : 0x000000,
+      emissiveIntensity: isDivine ? 0.16 : 0,
       roughness: 1,
       transparent: true,
-      opacity: 0.55
+      opacity: isDivine ? 0.72 : 0.55
     });
 
-    // Monoliti fluttuanti distribuiti lungo tutta la lunghezza del livello
+    // Monoliti / Pilastri celesti fluttuanti
     const monolithCount = Math.min(48, Math.max(16, Math.round(spanZ / 8.5)));
     const stepZ = spanZ / monolithCount;
 
@@ -875,28 +1522,38 @@ export class LevelManager {
       band.position.y = h * 0.25;
       monolith.add(band);
 
+      if (isDivine && i % 3 === 0) {
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(w * 1.15, 0.08, 8, 24), trimMat);
+        halo.position.y = h * 0.55;
+        monolith.add(halo);
+      }
+
       this.group.add(monolith);
       this.decorations.push({ mesh: monolith, baseY: y, phase: i * 0.8, amp: 0.6 + (i % 3) * 0.3 });
     }
 
     // Nuvole geometriche stilizzate
-    const cloudCount = Math.min(36, Math.max(12, Math.round(spanZ / 11)));
+    const cloudCount = isDivine
+      ? Math.min(54, Math.max(20, Math.round(spanZ / 7.5)))
+      : Math.min(36, Math.max(12, Math.round(spanZ / 11)));
     const cloudStepZ = spanZ / cloudCount;
 
     for (let i = 0; i < cloudCount; i++) {
       const cloud = new THREE.Group();
       const cx = centerX + (((i * 37) % 120) - 60);
-      const cy = bounds.maxY - 6 + ((i * 13) % 24);
+      const cy = isDivine
+        ? bounds.minY + 2 + ((i * 11) % Math.max(14, Math.round(spanY)))
+        : bounds.maxY - 6 + ((i * 13) % 24);
       const cz = bounds.maxZ - i * cloudStepZ;
       cloud.position.set(cx, cy, cz);
 
-      const puffs = 3 + (i % 2);
+      const puffs = isDivine ? 4 + (i % 2) : 3 + (i % 2);
       for (let p = 0; p < puffs; p++) {
         const box = new THREE.Mesh(
-          new THREE.BoxGeometry(4 + p * 1.2, 1.4 + (p % 2) * 0.6, 3.2),
+          new THREE.BoxGeometry(4.4 + p * 1.3, 1.5 + (p % 2) * 0.65, 3.4),
           cloudMat
         );
-        box.position.set((p - 1) * 2.5, (p % 2) * 0.5, (p % 2) * 0.8);
+        box.position.set((p - 1.5) * 2.5, (p % 2) * 0.5, (p % 2) * 0.8);
         cloud.add(box);
       }
       this.group.add(cloud);
@@ -904,8 +1561,8 @@ export class LevelManager {
         mesh: cloud,
         baseY: cy,
         phase: i,
-        amp: 0.35,
-        driftX: 0.35,
+        amp: 0.38,
+        driftX: 0.4,
         minWrapX: centerX - 75,
         maxWrapX: centerX + 75
       });
@@ -925,10 +1582,47 @@ export class LevelManager {
     p.box.maxZ = pos.z + halfZ;
   }
 
-  update(dt, particles = null,player = null) {
+  _segmentIntersectsBoxXZ(ax, az, bx, bz, box, pad = 0) {
+    const minX = box.minX - pad;
+    const maxX = box.maxX + pad;
+    const minZ = box.minZ - pad;
+    const maxZ = box.maxZ + pad;
+
+    let t0 = 0;
+    let t1 = 1;
+    const dx = bx - ax;
+    const dz = bz - az;
+
+    const checks = [
+      [-dx, ax - minX],
+      [dx, maxX - ax],
+      [-dz, az - minZ],
+      [dz, maxZ - az]
+    ];
+
+    for (let i = 0; i < 4; i++) {
+      const p = checks[i][0];
+      const q = checks[i][1];
+      if (Math.abs(p) < 1e-6) {
+        if (q < 0) return false;
+      } else {
+        const r = q / p;
+        if (p < 0) {
+          if (r > t1) return false;
+          if (r > t0) t0 = r;
+        } else {
+          if (r < t0) return false;
+          if (r < t1) t1 = r;
+        }
+      }
+    }
+    return t0 <= t1;
+  }
+
+  update(dt, particles = null, player = null, audio = null) {
     this.time += dt;
 
-    // 1. Piattaforme mobili
+    // 1. Piattaforme mobili (include anche ponti eterei o gradini mobili)
     for (let i = 0; i < this.solids.length; i++) {
       const p = this.solids[i];
       if (!p.move) continue;
@@ -967,7 +1661,8 @@ export class LevelManager {
       hz.angle += hz.speed * dt;
       hz.mesh.rotation.y = hz.angle;
     }
-    // 3b. Crateri Lavici (ciclo quiete -> preavviso -> eruzione)
+
+    // 3b. Crateri Lavici
     for (let i = 0; i < this.craters.length; i++) {
       const cr = this.craters[i];
       const cyclePos = (((this.time + cr.phase) % cr.interval) + cr.interval) % cr.interval;
@@ -977,7 +1672,6 @@ export class LevelManager {
       cr.mesh.position.copy(cr.baseMeshPos);
 
       if (cyclePos >= eruptStart) {
-        // FASE ERUZIONE: sparo di lava
         const eruptElapsed = cyclePos - eruptStart;
         const extendFactor = Math.min(1, eruptElapsed / 0.16);
         const retractFactor = eruptElapsed > cr.duration - 0.14
@@ -1017,13 +1711,11 @@ export class LevelManager {
           }
         }
       } else if (cyclePos >= warnStart) {
-        // FASE PREAVVISO: tremolio, incandescenza, fumo scuro e scintille
         const warnProgress = (cyclePos - warnStart) / Math.max(0.01, cr.warning);
         cr.isErupting = false;
         cr.activeLength = 0;
         cr.streamGroup.visible = false;
 
-        // Vibrazione crescente della struttura
         const shake = 0.035 * warnProgress;
         cr.mesh.position.x += (Math.random() - 0.5) * shake;
         cr.mesh.position.z += (Math.random() - 0.5) * shake;
@@ -1038,15 +1730,12 @@ export class LevelManager {
           if (cr.smokeAcc >= 0.09) {
             cr.smokeAcc = 0;
             const puffOrigin = cr.muzzlePos.clone().addScaledVector(cr.dir, 0.25);
-            // Sbuffo di fumo scuro
             particles.spawnBurst(puffOrigin, 0x3b2d2c, 2, 2.6, 0.45, -2.5);
-            // Scintille incandescenti nella direzione di sparo
             const sparkPos = cr.muzzlePos.clone().addScaledVector(cr.dir, 0.4 + warnProgress * 0.7);
             particles.spawnBurst(sparkPos, 0xffaa2b, 3, 4.2, 0.3, 6);
           }
         }
       } else {
-        // FASE QUIETE
         cr.isErupting = false;
         cr.activeLength = 0;
         cr.streamGroup.visible = false;
@@ -1056,7 +1745,7 @@ export class LevelManager {
       }
     }
 
-    // 3c. Varchi d'Ombra (animazione, scia di collegamento e teletrasporto con slancio)
+    // 3c. Varchi d'Ombra
     for (let i = 0; i < this.shadowPortals.length; i++) {
       const sp = this.shadowPortals[i];
       [sp.a, sp.b].forEach((node, nIdx) => {
@@ -1102,19 +1791,19 @@ export class LevelManager {
 
           if (dst.normal.y > 0.7) {
             player.pos.set(dst.pos.x, dst.pos.y + 0.16, dst.pos.z);
-            const launchUp = Math.min(28.0, Math.max(13.5, vInto * 0.8)) * sp.boost;
-            player.vel.set(vTan.x * sp.boost, launchUp, vTan.z * sp.boost);
+            const launchUp = Math.min(21.5, Math.max(13.0, vInto * 0.68)) * sp.boost;
+            player.vel.set(vTan.x * 0.85 * sp.boost, launchUp, vTan.z * 0.85 * sp.boost);
           } else {
             player.pos.set(
               dst.pos.x + dst.normal.x * 0.82,
               dst.pos.y - 0.65,
               dst.pos.z + dst.normal.z * 0.82
             );
-            const launchOut = Math.max(15.5, vInto, totalSpd * 0.95) * sp.boost;
+            const launchOut = Math.min(21.0, Math.max(13.5, vInto * 0.75, totalSpd * 0.75)) * sp.boost;
             player.vel.set(
-              dst.normal.x * launchOut + vTan.x * 0.35,
-              Math.max(5.5, vTan.y * 0.6 + 4.8),
-              dst.normal.z * launchOut + vTan.z * 0.35
+              dst.normal.x * launchOut + vTan.x * 0.3,
+              Math.max(5.2, vTan.y * 0.5 + 4.4),
+              dst.normal.z * launchOut + vTan.z * 0.3
             );
             if (Math.hypot(player.vel.x, player.vel.z) > 0.5) {
               player.facingYaw = Math.atan2(player.vel.x, player.vel.z);
@@ -1147,7 +1836,7 @@ export class LevelManager {
       }
     }
 
-    // 3d. Fari Crepuscolari & Piattaforme d'Eclissi (solide nell'ombra, svaniscono nella luce)
+    // 3d. Fari Crepuscolari & Piattaforme d'Eclissi
     for (let i = 0; i < this.twilightBeams.length; i++) {
       const tb = this.twilightBeams[i];
       const theta = this.time * tb.speed + tb.phase;
@@ -1227,6 +1916,398 @@ export class LevelManager {
       }
     }
 
+    // =========================================================================
+    // AGGIORNAMENTO MECCANICHE SANTUARIO SOLARE
+    // =========================================================================
+
+    // 3f. Correnti Ascensionali
+    for (let i = 0; i < this.updrafts.length; i++) {
+      const ud = this.updrafts[i];
+      for (let r = 0; r < ud.windRings.length; r++) {
+        const wr = ud.windRings[r];
+        const frac = (this.time * 0.65 + wr.offset) % 1;
+        wr.mesh.position.y = frac * ud.height;
+        const sc = 0.8 + Math.sin(frac * Math.PI) * 0.28;
+        wr.mesh.scale.set(sc, sc, 1);
+        wr.mat.opacity = Math.sin(frac * Math.PI) * 0.5;
+      }
+
+      if (particles) {
+        ud.particleAcc += dt;
+        if (ud.particleAcc >= 0.14) {
+          ud.particleAcc = 0;
+          const ang = Math.random() * Math.PI * 2;
+          const rad = Math.random() * ud.radius * 0.75;
+          const pPos = new THREE.Vector3(
+            ud.pos.x + Math.cos(ang) * rad,
+            ud.pos.y + Math.random() * (ud.height * 0.85),
+            ud.pos.z + Math.sin(ang) * rad
+          );
+          particles.spawnTrail(pPos, 0xffe066);
+        }
+      }
+
+      if (player) {
+        const horiz = Math.hypot(player.pos.x - ud.pos.x, player.pos.z - ud.pos.z);
+        if (
+          horiz <= ud.radius &&
+          player.pos.y >= ud.pos.y - 0.5 &&
+          player.pos.y <= ud.pos.y + ud.height
+        ) {
+          if (player.isPounding) {
+            player.isPounding = false;
+            player.poundWindup = 0;
+            player.visual.rotation.x = 0;
+          }
+          player.vel.y = Math.min(ud.maxSpeed, player.vel.y + ud.force * dt);
+          player.fromJumpPad = true;
+          player.canDoubleJump = true;
+          if (particles && Math.random() < dt * 14) {
+            particles.spawnTrail(player.pos, 0xfff3b0);
+          }
+        }
+      }
+    }
+
+    // 3g. Anelli del Firmamento (Solar Rings)
+    for (let i = 0; i < this.solarRings.length; i++) {
+      const sr = this.solarRings[i];
+      sr.cooldown = Math.max(0, sr.cooldown - dt);
+      sr.outerTorus.rotation.z += dt * 1.4;
+      sr.innerTorus.rotation.z -= dt * 2.6;
+
+      if (sr.pulseAnim > 0) {
+        sr.pulseAnim = Math.max(0, sr.pulseAnim - dt * 3.5);
+        const s = 1 + Math.sin(sr.pulseAnim * Math.PI) * 0.25;
+        sr.mesh.scale.setScalar(s);
+      } else {
+        sr.mesh.scale.setScalar(1);
+      }
+
+      if (player && sr.cooldown <= 0) {
+        const pCenter = new THREE.Vector3(player.pos.x, player.pos.y + 0.75, player.pos.z);
+        if (pCenter.distanceTo(sr.pos) <= sr.radius + 0.35) {
+          const isDashing = player.dashTimer > 0;
+
+          // Calcola il momentum d'ingresso lungo la direzione dell'anello e la velocità totale
+          const forwardMomentum = Math.max(0, player.vel.dot(sr.dir));
+          const totalEntrySpeed = player.vel.length();
+          const effectiveEntry = Math.max(forwardMomentum, totalEntrySpeed * 0.75);
+
+          // Bonus progressivo in base alla velocità con cui entri (corsa ~10.6, salto/caduta ~15, dash ~27.5)
+          const momentumBonus = Math.min(4.8, Math.max(0, effectiveEntry - 7.5) * 0.24);
+          const dashBonus = isDashing ? Math.min(2.2, (sr.dashMultiplier - 1) * 8.5) : 0;
+          const launchSpeed = Math.min(24.0, sr.speed + momentumBonus + dashBonus);
+
+          // Ricarica istantanea di Dash e Doppio Salto a mezz'aria
+          player.dashCooldown = 0;
+          player.canDoubleJump = true;
+          player.isPounding = false;
+          player.poundWindup = 0;
+          player.visual.rotation.x = 0;
+          player.grounded = false;
+          player.currentPlatform = null;
+          player.fromJumpPad = true;
+          player.portalMomentumTimer = 0.36;
+
+          const minLift = sr.dir.y < 0.15 ? 4.4 : 5.2;
+          player.vel.set(
+            sr.dir.x * launchSpeed,
+            Math.max(minLift, sr.dir.y * launchSpeed + (sr.dir.y < 0.15 ? 3.2 : 1.4)),
+            sr.dir.z * launchSpeed
+          );
+
+          // Converte il Dash nella spinta dell'anello evitando il freno brusco 0.45x a fine dash
+          if (isDashing) {
+            player.dashTimer = 0;
+            player.dashInvulnTimer = Math.max(player.dashInvulnTimer, 0.28);
+          }
+
+          if (Math.hypot(sr.dir.x, sr.dir.z) > 0.1) {
+            player.facingYaw = Math.atan2(sr.dir.x, sr.dir.z);
+          }
+
+          player.squash.set(0.68, 1.38, 0.68);
+          sr.cooldown = 0.45;
+          sr.pulseAnim = 1.0;
+
+          audio?.playTone?.({ type: 'triangle', freq: isDashing ? 680 : 540, endFreq: 1080, duration: 0.18, volume: 0.12 });
+          if (particles) {
+            particles.spawnRing(sr.pos, 0xffd166, 0.6, sr.radius * 1.65, 0.38);
+            particles.spawnRing(sr.pos, 0x38e8ff, 0.4, sr.radius * 1.35, 0.32);
+            particles.spawnBurst(sr.pos, 0xffe066, isDashing ? 20 : 12, 7.5, 0.45, 4);
+          }
+        }
+      }
+    }
+
+    // 3h. Prismi Celesti & Sentieri di Luce Rifratta
+    const activePrismRays = [];
+    for (let i = 0; i < this.celestialPrisms.length; i++) {
+      const cp = this.celestialPrisms[i];
+      cp.altarCooldown = Math.max(0, cp.altarCooldown - dt);
+      cp.crystal.rotation.y += dt * 1.6;
+      cp.haloRing.rotation.z += dt * 1.1;
+
+      if (cp.rotateSpeed !== 0) {
+        cp.currentYaw += cp.rotateSpeed * dt;
+      } else if (cp.sweepRange !== 0) {
+        cp.currentYaw = cp.baseYaw + Math.sin(this.time * cp.sweepSpeed + cp.phase) * cp.sweepRange;
+      } else {
+        // Interpolazione morbida verso la rotazione a scatti di 90°
+        let diff = cp.targetYaw - cp.currentYaw;
+        cp.currentYaw += diff * Math.min(1, dt * 10);
+      }
+
+      cp.beamPivot.rotation.y = cp.currentYaw;
+
+      if (cp.altar) {
+        cp.altar.pointer.rotation.y = cp.currentYaw;
+        if (cp.altar.flashAnim > 0) {
+          cp.altar.flashAnim = Math.max(0, cp.altar.flashAnim - dt * 3.0);
+          cp.altar.dialPlate.material.emissiveIntensity = 1.3 + Math.sin(cp.altar.flashAnim * Math.PI) * 2.2;
+        }
+      }
+
+      // Attivazione rotazione 90° colpendo l'altare (Schianto o Dash) o il prisma (Dash)
+      if (player && cp.altarCooldown <= 0) {
+        const pCenter = new THREE.Vector3(player.pos.x, player.pos.y + 0.75, player.pos.z);
+        const isDashing = player.dashTimer > 0;
+        const isSlamming = player.justPounded || player.isPounding;
+
+        let triggered = false;
+        if (cp.altar && (isDashing || isSlamming)) {
+          const hDist = Math.hypot(player.pos.x - cp.altar.pos.x, player.pos.z - cp.altar.pos.z);
+          const vDist = Math.abs(player.pos.y - cp.altar.pos.y);
+          if (hDist <= 2.15 && vDist <= 1.85) {
+            triggered = true;
+            cp.altar.flashAnim = 1.0;
+          }
+        }
+        if (!triggered && isDashing && pCenter.distanceTo(cp.pos) <= 1.85) {
+          triggered = true;
+        }
+
+        if (triggered) {
+          cp.targetYaw += cp.stepAngle;
+          cp.altarCooldown = 0.45;
+          audio?.playTone?.({ type: 'sine', freq: 580, endFreq: 880, duration: 0.16, volume: 0.11 });
+          if (particles) {
+            particles.spawnRing(cp.pos, 0xffd166, 0.5, 2.8, 0.36);
+            if (cp.altar) {
+              particles.spawnRing(cp.altar.pos.clone().add(new THREE.Vector3(0, 0.4, 0)), 0x38e8ff, 0.4, 2.4, 0.34);
+            }
+          }
+        }
+      }
+
+      // Calcola segmento del raggio luminoso nello spazio XZ
+      const dirX = Math.sin(cp.currentYaw);
+      const dirZ = Math.cos(cp.currentYaw);
+      activePrismRays.push({
+        ax: cp.pos.x,
+        az: cp.pos.z,
+        bx: cp.pos.x + dirX * cp.beamLength,
+        bz: cp.pos.z + dirZ * cp.beamLength,
+        y: cp.pos.y,
+        halfWidth: cp.beamWidth * 0.5
+      });
+    }
+
+    for (let i = 0; i < this.lightBridges.length; i++) {
+      const lb = this.lightBridges[i];
+      const s = lb.solid;
+      const bridgeY = s.mesh.position.y;
+
+      let hitByLight = false;
+      for (let r = 0; r < activePrismRays.length; r++) {
+        const ray = activePrismRays[r];
+        if (Math.abs(ray.y - bridgeY) > 7.5) continue;
+        if (this._segmentIntersectsBoxXZ(ray.ax, ray.az, ray.bx, ray.bz, s.box, ray.halfWidth)) {
+          hitByLight = true;
+          break;
+        }
+      }
+
+      if (hitByLight) {
+        lb.litGrace = 0.24;
+      } else {
+        lb.litGrace = Math.max(0, lb.litGrace - dt);
+      }
+
+      const isSolid = lb.litGrace > 0;
+      s.disabled = !isSolid;
+
+      if (hitByLight) {
+        lb.bodyMat.color.setHex(0xfff8d6);
+        lb.bodyMat.emissive.setHex(0xffb703);
+        lb.bodyMat.emissiveIntensity = 0.85;
+        lb.bodyMat.opacity = 0.95;
+        lb.borderMat.color.setHex(0xffd166);
+        lb.borderMat.opacity = 0.95;
+      } else if (isSolid) {
+        // Breve sfarfallio prima di tornare etereo
+        lb.bodyMat.emissiveIntensity = 1.4;
+        lb.bodyMat.opacity = 0.52;
+        lb.borderMat.opacity = 0.7;
+      } else {
+        lb.bodyMat.color.setHex(0xfff3b0);
+        lb.bodyMat.emissive.setHex(0x38e8ff);
+        lb.bodyMat.emissiveIntensity = 0.25;
+        lb.bodyMat.opacity = 0.14;
+        lb.borderMat.color.setHex(0x72efdd);
+        lb.borderMat.opacity = 0.36;
+      }
+    }
+
+    // 3i. Colonne di Giudizio Solare
+    for (let i = 0; i < this.judgmentColumns.length; i++) {
+      const jc = this.judgmentColumns[i];
+
+      if (jc.move) {
+        const offset = Math.sin(this.time * jc.move.speed + (jc.move.phase || 0)) * jc.move.range;
+        jc.pos.copy(jc.basePos);
+        jc.pos[jc.move.axis] += offset;
+        jc.mesh.position.copy(jc.pos);
+      }
+
+      if (jc.continuous) {
+        jc.isActive = true;
+        jc.guideRay.visible = false;
+        jc.pillarGroup.visible = true;
+        jc.innerShrinkRing.scale.setScalar(1);
+        const pulse = 1 + Math.sin(this.time * 22 + i) * 0.08;
+        jc.outerBeam.scale.set(pulse, 1, pulse);
+      } else {
+        const cyclePos = (((this.time + jc.phase) % jc.interval) + jc.interval) % jc.interval;
+        const warnStart = Math.max(0, jc.interval - jc.warning - jc.duration);
+        const strikeStart = Math.max(0, jc.interval - jc.duration);
+
+        if (cyclePos >= strikeStart) {
+          jc.isActive = true;
+          jc.guideRay.visible = false;
+          jc.pillarGroup.visible = true;
+          jc.innerShrinkRing.scale.setScalar(1);
+          const pulse = 1 + Math.sin(this.time * 28) * 0.1;
+          jc.outerBeam.scale.set(pulse, 1, pulse);
+
+          if (particles) {
+            jc.sparkAcc += dt;
+            if (jc.sparkAcc >= 0.08) {
+              jc.sparkAcc = 0;
+              particles.spawnBurst(jc.pos.clone().add(new THREE.Vector3(0, 0.2, 0)), 0xffe066, 3, 4.5, 0.28, 6);
+            }
+          }
+        } else if (cyclePos >= warnStart) {
+          jc.isActive = false;
+          jc.pillarGroup.visible = false;
+          jc.guideRay.visible = true;
+          const prog = (cyclePos - warnStart) / Math.max(0.01, jc.warning);
+          const shrink = Math.max(0.08, 1 - prog * 0.9);
+          jc.innerShrinkRing.scale.setScalar(shrink);
+          jc.guideRay.material.opacity = 0.2 + prog * 0.45;
+        } else {
+          jc.isActive = false;
+          jc.pillarGroup.visible = false;
+          jc.guideRay.visible = false;
+          jc.innerShrinkRing.scale.setScalar(0.95);
+        }
+      }
+
+      // Feedback scintille se il giocatore attraversa il fascio in Dash (invulnerabilità attiva)
+      if (jc.isActive && player && player.dashInvulnTimer > 0 && particles) {
+        const hDist = Math.hypot(player.pos.x - jc.pos.x, player.pos.z - jc.pos.z);
+        if (hDist < jc.radius + player.radius && Math.random() < dt * 24) {
+          particles.spawnTrail(player.pos, 0xffe066);
+        }
+      }
+    }
+
+    // 3j. Campane dell'Alba (Risonanza Armonica)
+    for (let i = 0; i < this.dawnBells.length; i++) {
+      const db = this.dawnBells[i];
+      db.cooldown = Math.max(0, db.cooldown - dt);
+      db.targetHalo.rotation.z += dt * 1.3;
+
+      if (db.ringAnim > 0) {
+        db.ringAnim = Math.max(0, db.ringAnim - dt * 1.4);
+        db.bellPivot.rotation.z = Math.sin(this.time * 24) * 0.42 * db.ringAnim;
+      } else {
+        db.bellPivot.rotation.z = Math.sin(this.time * 2 + i) * 0.04;
+      }
+
+      if (player && db.cooldown <= 0) {
+        const pCenter = new THREE.Vector3(player.pos.x, player.pos.y + 0.75, player.pos.z);
+        const isDashing = player.dashTimer > 0;
+        const isSlamming = player.justPounded || player.isPounding;
+
+        let rung = false;
+        // Attivazione in volo con Dash colpendo la campana
+        if (isDashing && pCenter.distanceTo(db.pos) <= 2.1) {
+          rung = true;
+          player.canDoubleJump = true;
+        }
+        // Oppure attivazione con Schianto sul piedistallo sottostante
+        if (!rung && db.pedestal && isSlamming) {
+          const hDist = Math.hypot(player.pos.x - db.pedestal.pos.x, player.pos.z - db.pedestal.pos.z);
+          const vDist = Math.abs(player.pos.y - db.pedestal.pos.y);
+          if (hDist <= 2.2 && vDist <= 1.85) {
+            rung = true;
+          }
+        }
+
+        if (rung) {
+          db.activeTimer = db.duration;
+          db.ringAnim = 1.0;
+          db.cooldown = 0.5;
+          audio?.playTone?.({ type: 'sine', freq: 784, endFreq: 1175, duration: 0.35, volume: 0.14 });
+          if (particles) {
+            particles.spawnRing(db.pos, 0xffd166, 0.6, 4.4, 0.5);
+            particles.spawnRing(db.pos, 0x72efdd, 0.4, 3.4, 0.42);
+            particles.spawnBurst(db.pos, 0xfff3b0, 18, 6.5, 0.48, 3);
+          }
+        }
+      }
+
+      if (db.activeTimer > 0) {
+        const elapsed = db.duration - db.activeTimer;
+        db.activeTimer = Math.max(0, db.activeTimer - dt);
+        const fading = db.activeTimer < 1.5;
+
+        for (let k = 0; k < db.steps.length; k++) {
+          const st = db.steps[k];
+          const ready = elapsed >= st.delay;
+          st.solid.disabled = !ready;
+
+          if (ready) {
+            if (!st.materialized && particles) {
+              st.materialized = true;
+              particles.spawnRing(
+                st.solid.mesh.position.clone().add(new THREE.Vector3(0, 0.25, 0)),
+                0x72efdd,
+                0.4,
+                2.2,
+                0.32
+              );
+            }
+            const blink = fading ? 0.45 + 0.45 * Math.sin(this.time * 22 + k) : 0.94;
+            st.stepMat.opacity = blink;
+            st.stepMat.emissiveIntensity = fading ? 1.5 : 1.0;
+            st.edgeMat.opacity = 0.95;
+          }
+        }
+      } else {
+        for (let k = 0; k < db.steps.length; k++) {
+          const st = db.steps[k];
+          st.solid.disabled = true;
+          st.materialized = false;
+          st.stepMat.opacity = 0.12;
+          st.stepMat.emissiveIntensity = 0.4;
+          st.edgeMat.opacity = 0.35;
+        }
+      }
+    }
+
     // 4. Gemme
     for (let i = 0; i < this.gems.length; i++) {
       const g = this.gems[i];
@@ -1261,7 +2342,7 @@ export class LevelManager {
     }
   }
 
-  // Distanza esatta punto-segmento 3D contro le barre rotanti
+  // Distanza esatta punto-segmento 3D contro barre rotanti, crateri e Colonne di Giudizio Solare
   checkHazards(playerPos, playerRadius, playerHeight) {
     const px = playerPos.x;
     const py = playerPos.y + playerHeight * 0.48;
@@ -1308,7 +2389,6 @@ export class LevelManager {
       const by = ay + cr.dir.y * cr.activeLength;
       const bz = az + cr.dir.z * cr.activeLength;
 
-      // Punto più vicino lungo la capsula verticale del giocatore
       const clampedY = Math.max(pMinY + 0.15, Math.min(pMaxY - 0.15, (ay + by) * 0.5));
 
       const abx = bx - ax;
@@ -1333,13 +2413,27 @@ export class LevelManager {
         return true;
       }
     }
+
+    // Controllo Colonne di Giudizio Solare attive
+    for (let i = 0; i < this.judgmentColumns.length; i++) {
+      const jc = this.judgmentColumns[i];
+      if (!jc.isActive) continue;
+      if (pMaxY < jc.pos.y || pMinY > jc.pos.y + jc.height) continue;
+
+      const dx = px - jc.pos.x;
+      const dz = pz - jc.pos.z;
+      const hitDist = jc.radius * 0.86 + playerRadius * 0.78;
+      if (dx * dx + dz * dz < hitDist * hitDist) {
+        return true;
+      }
+    }
+
     return false;
   }
 
   checkInteractables(player, particles, audio, callbacks) {
     const pCenter = new THREE.Vector3(player.pos.x, player.pos.y + 0.75, player.pos.z);
 
-    // Gemme
     for (let i = 0; i < this.gems.length; i++) {
       const g = this.gems[i];
       if (g.collected) continue;
@@ -1353,7 +2447,6 @@ export class LevelManager {
       }
     }
 
-    // Checkpoint
     for (let i = 0; i < this.checkpoints.length; i++) {
       const cp = this.checkpoints[i];
       if (cp.activated) continue;
@@ -1370,7 +2463,6 @@ export class LevelManager {
       }
     }
 
-    // Portale di fine livello
     if (this.portal && pCenter.distanceTo(this.portal.pos) < 1.95) {
       audio.playPortal();
       particles.spawnRing(this.portal.pos, 0xffca4b, 0.6, 4.5, 0.55);
@@ -1406,6 +2498,12 @@ export class LevelManager {
     this.twilightBeams = [];
     this.shadowEchoConfig = null;
     this.shadowEchoZones = [];
+    this.updrafts = [];
+    this.solarRings = [];
+    this.celestialPrisms = [];
+    this.lightBridges = [];
+    this.judgmentColumns = [];
+    this.dawnBells = [];
     this.hazards = [];
     this.gems = [];
     this.checkpoints = [];
