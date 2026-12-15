@@ -32,6 +32,7 @@ import { level3_7 } from './level3_7.js';
 import { level3_8 } from './level3_8.js';
 import { level3_9 } from './level3_9.js';
 import { level3_10 } from './level3_10.js';
+import { level3_11 } from './level3_11.js';
 
 import { level4 } from './level4.js';
 import { level4_2 } from './level4_2.js';
@@ -43,6 +44,7 @@ import { level4_7 } from './level4_7.js';
 import { level4_8 } from './level4_8.js';
 import { level4_9 } from './level4_9.js';
 import { level4_10 } from './level4_10.js';
+import { level4_11 } from './level4_11.js';
 
 import { level5 } from './level5.js';
 import { level5_2 } from './level5_2.js';
@@ -93,7 +95,8 @@ export const WORLD3_LEVELS = [
   level3_7,
   level3_8,
   level3_9,
-  level3_10
+  level3_10,
+  level3_11
 ];
 
 export const WORLD4_LEVELS = [
@@ -106,7 +109,8 @@ export const WORLD4_LEVELS = [
   level4_7,
   level4_8,
   level4_9,
-  level4_10
+  level4_10,
+  level4_11
 ];
 
 export const WORLD5_LEVELS = [

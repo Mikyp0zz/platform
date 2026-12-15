@@ -130,7 +130,6 @@ export class LevelManager {
       base.receiveShadow = true;
       platGroup.add(base);
 
-      // Se il mutatore 'ice' è attivo, tutte le piattaforme diventano ghiacciate
       const surface = this.activeMutator === 'ice' ? 'ice' : (p.surface || 'normal');
       const capHeight = surface === 'snow' ? 0.34 : 0.22;
       const capMat =
@@ -279,171 +278,11 @@ export class LevelManager {
     }
 
     // 3b. Crateri Lavici
-    const craters = cfg.craters ?? [];
-    if (craters.length > 0) {
-      const craterRockMat = new THREE.MeshStandardMaterial({
-        color: 0x2b1d24,
-        roughness: 0.92,
-        metalness: 0.12
-      });
-      const lavaOrbMat = new THREE.MeshStandardMaterial({
-        color: 0xff5a1f,
-        emissive: 0xff3d00,
-        emissiveIntensity: 2.0,
-        roughness: 0.25
-      });
+    (cfg.craters ?? []).forEach((cr, idx) => {
+      this._addCrater(cr, idx, false);
+    });
 
-      const dirMap = {
-        up: new THREE.Vector3(0, 1, 0),
-        left: new THREE.Vector3(-1, 0, 0),
-        right: new THREE.Vector3(1, 0, 0),
-        forward: new THREE.Vector3(0, 0, -1),
-        back: new THREE.Vector3(0, 0, 1)
-      };
-
-      craters.forEach((cr, idx) => {
-        const [x, y, z] = cr.pos;
-        const dir = Array.isArray(cr.dir)
-          ? new THREE.Vector3(...cr.dir).normalize()
-          : (dirMap[cr.dir || 'up'] || dirMap.up).clone();
-
-        const isVertical = dir.y > 0.7;
-        const range = cr.range ?? cr.height ?? (isVertical ? 5.2 : 6.5);
-        const interval = cr.interval ?? 3.4;
-        const warning = cr.warning ?? 1.15;
-        const duration = cr.duration ?? 0.95;
-        const phase = cr.phase ?? idx * 0.7;
-
-        const crGroup = new THREE.Group();
-        const muzzlePos = new THREE.Vector3(x, y, z);
-
-        const coreMat = new THREE.MeshStandardMaterial({
-          color: 0xff6a1a,
-          emissive: 0xff2a00,
-          emissiveIntensity: 0.8,
-          roughness: 0.3
-        });
-
-        let magmaCore;
-
-        if (isVertical) {
-          crGroup.position.set(x, y, z);
-
-          const cone = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.56, 0.96, 0.46, 10),
-            craterRockMat
-          );
-          cone.position.y = 0.23;
-          cone.castShadow = true;
-          cone.receiveShadow = true;
-          crGroup.add(cone);
-
-          const rim = new THREE.Mesh(
-            new THREE.TorusGeometry(0.56, 0.09, 8, 14),
-            craterRockMat
-          );
-          rim.rotation.x = Math.PI / 2;
-          rim.position.y = 0.45;
-          crGroup.add(rim);
-
-          magmaCore = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 10), coreMat);
-          magmaCore.scale.set(1, 0.35, 1);
-          magmaCore.position.y = 0.38;
-          crGroup.add(magmaCore);
-
-          muzzlePos.set(x, y + 0.45, z);
-        } else {
-          const mountX = x + dir.x * 0.42;
-          const mountY = y + 0.15;
-          const mountZ = z + dir.z * 0.42;
-          crGroup.position.set(mountX, mountY, mountZ);
-
-          const yaw = Math.atan2(dir.x, dir.z);
-          crGroup.rotation.y = yaw;
-
-          const bracket = new THREE.Mesh(
-            new THREE.BoxGeometry(0.95, 1.05, 0.85),
-            craterRockMat
-          );
-          bracket.position.y = -0.15;
-          bracket.castShadow = true;
-          crGroup.add(bracket);
-
-          const roof = new THREE.Mesh(
-            new THREE.ConeGeometry(0.68, 0.72, 4),
-            craterRockMat
-          );
-          roof.rotation.y = Math.PI / 4;
-          roof.position.y = 0.72;
-          roof.castShadow = true;
-          crGroup.add(roof);
-
-          const nozzle = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.38, 0.48, 0.48, 10),
-            craterRockMat
-          );
-          nozzle.rotation.x = Math.PI / 2;
-          nozzle.position.set(0, 0.25, 0.46);
-          nozzle.castShadow = true;
-          crGroup.add(nozzle);
-
-          magmaCore = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), coreMat);
-          magmaCore.position.set(0, 0.25, 0.56);
-          crGroup.add(magmaCore);
-
-          muzzlePos.set(
-            mountX + dir.x * 0.65,
-            mountY + 0.25,
-            mountZ + dir.z * 0.65
-          );
-        }
-
-        const streamGroup = new THREE.Group();
-        streamGroup.position.copy(muzzlePos);
-        streamGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-        streamGroup.visible = false;
-
-        const beamMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.22, 0.34, 1, 10),
-          lavaOrbMat
-        );
-        beamMesh.position.y = 0.5;
-        streamGroup.add(beamMesh);
-
-        const orbs = [];
-        const orbGeo = new THREE.DodecahedronGeometry(0.32, 0);
-        for (let k = 0; k < 4; k++) {
-          const orb = new THREE.Mesh(orbGeo, lavaOrbMat);
-          streamGroup.add(orb);
-          orbs.push(orb);
-        }
-
-        this.group.add(crGroup);
-        this.group.add(streamGroup);
-
-        this.craters.push({
-          mesh: crGroup,
-          baseMeshPos: crGroup.position.clone(),
-          magmaCore,
-          streamGroup,
-          beamMesh,
-          orbs,
-          muzzlePos,
-          dir,
-          isVertical,
-          range,
-          interval,
-          warning,
-          duration,
-          phase,
-          activeLength: 0,
-          isErupting: false,
-          smokeAcc: 0
-        });
-      });
-    }
-
-    // 3c. Eco del Crepuscolo (attivo anche globalmente con mutatore 'echo')
+    // 3c. Eco del Crepuscolo
     if (this.activeMutator === 'echo') {
       this.shadowEchoConfig = { enabled: true, delay: 0.5 };
     } else {
@@ -454,194 +293,18 @@ export class LevelManager {
     this.shadowEchoZones = cfg.shadowEchoZones ?? [];
 
     // 3d. Varchi d'Ombra
-    const shadowPortals = cfg.shadowPortals ?? [];
-    if (shadowPortals.length > 0) {
-      const buildPortalNode = (nodeCfg, pairColor) => {
-        const [x, y, z] = nodeCfg.pos;
-        const nArr = nodeCfg.normal ?? [0, 1, 0];
-        const normal = new THREE.Vector3(...nArr).normalize();
-        const radius = nodeCfg.radius ?? 1.35;
-
-        const nodeGroup = new THREE.Group();
-        nodeGroup.position.set(x, y, z).addScaledVector(normal, 0.04);
-        nodeGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
-
-        const pool = new THREE.Mesh(
-          new THREE.CylinderGeometry(radius * 0.92, radius, 0.08, 24),
-          new THREE.MeshBasicMaterial({ color: 0x0b0514 })
-        );
-        nodeGroup.add(pool);
-
-        const runeRing = new THREE.Mesh(
-          new THREE.TorusGeometry(radius * 0.95, 0.09, 10, 28),
-          new THREE.MeshStandardMaterial({
-            color: pairColor,
-            emissive: pairColor,
-            emissiveIntensity: 1.8,
-            roughness: 0.2
-          })
-        );
-        runeRing.rotation.x = Math.PI / 2;
-        runeRing.position.y = 0.05;
-        nodeGroup.add(runeRing);
-
-        const glyphs = [];
-        const glyphGeo = new THREE.OctahedronGeometry(0.16, 0);
-        const glyphMat = new THREE.MeshBasicMaterial({ color: pairColor });
-        for (let g = 0; g < 4; g++) {
-          const gl = new THREE.Mesh(glyphGeo, glyphMat);
-          nodeGroup.add(gl);
-          glyphs.push(gl);
-        }
-
-        this.group.add(nodeGroup);
-        return {
-          mesh: nodeGroup,
-          runeRing,
-          glyphs,
-          pos: new THREE.Vector3(x, y, z),
-          normal,
-          radius
-        };
-      };
-
-      shadowPortals.forEach((sp, idx) => {
-        const pairColor = sp.color ?? (idx % 2 === 0 ? 0xa855f7 : 0x38bdf8);
-        const nodeA = buildPortalNode(sp.a, pairColor);
-        const nodeB = buildPortalNode(sp.b, pairColor);
-        this.shadowPortals.push({
-          a: nodeA,
-          b: nodeB,
-          color: pairColor,
-          boost: sp.boost ?? 1.0,
-          particleAcc: idx * 0.14
-        });
-      });
-    }
+    (cfg.shadowPortals ?? []).forEach((sp, idx) => {
+      this._addShadowPortal(sp, idx, false);
+    });
 
     // 3e. Piattaforme d'Eclissi & Fari Crepuscolari
-    const eclipsePlatforms = cfg.eclipsePlatforms ?? [];
-    if (eclipsePlatforms.length > 0) {
-      eclipsePlatforms.forEach((ep) => {
-        const [w, h, d] = ep.size;
-        const [x, topY, z] = ep.pos;
-        const centerY = topY - h / 2;
+    (cfg.eclipsePlatforms ?? []).forEach((ep) => {
+      this._addEclipsePlatform(ep, false);
+    });
 
-        const platGroup = new THREE.Group();
-        platGroup.position.set(x, centerY, z);
-
-        const bodyMat = new THREE.MeshStandardMaterial({
-          color: 0x24133d,
-          emissive: 0x4c1d95,
-          emissiveIntensity: 0.55,
-          transparent: true,
-          opacity: 0.94,
-          roughness: 0.35
-        });
-        const rimMat = new THREE.MeshStandardMaterial({
-          color: 0xc084fc,
-          emissive: 0x7e22ce,
-          emissiveIntensity: 0.9,
-          transparent: true,
-          opacity: 0.95
-        });
-
-        const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
-        base.castShadow = true;
-        base.receiveShadow = true;
-        platGroup.add(base);
-
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.2, d + 0.14), rimMat);
-        cap.position.y = h / 2 - 0.08;
-        platGroup.add(cap);
-
-        this.group.add(platGroup);
-
-        const solidObj = {
-          mesh: platGroup,
-          basePos: new THREE.Vector3(x, centerY, z),
-          size: new THREE.Vector3(w, h, d),
-          move: ep.move || null,
-          surface: this.activeMutator === 'ice' ? 'ice' : 'normal',
-          disabled: false,
-          delta: new THREE.Vector3(),
-          box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
-        };
-        this._updateSolidBox(solidObj);
-        this.solids.push(solidObj);
-
-        this.eclipsePlatforms.push({
-          solid: solidObj,
-          bodyMat,
-          rimMat,
-          litGrace: 0
-        });
-      });
-    }
-
-    const twilightBeams = cfg.twilightBeams ?? [];
-    if (twilightBeams.length > 0) {
-      const towerMat = new THREE.MeshStandardMaterial({ color: 0x161224, roughness: 0.7, metalness: 0.3 });
-      const sunOrbMat = new THREE.MeshStandardMaterial({
-        color: 0xffd166,
-        emissive: 0xff9f1c,
-        emissiveIntensity: 2.0
-      });
-
-      twilightBeams.forEach((tb) => {
-        const [bx, by, bz] = tb.pos;
-        const radius = tb.radius ?? 26;
-        const angleWidth = tb.angleWidth ?? 0.62;
-        const speed = tb.speed ?? 0.7;
-        const phase = tb.phase ?? 0;
-
-        const beaconGroup = new THREE.Group();
-        beaconGroup.position.set(bx, by, bz);
-
-        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 3.2, 8), towerMat);
-        pillar.position.y = 1.6;
-        pillar.castShadow = true;
-        beaconGroup.add(pillar);
-
-        const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 0), sunOrbMat);
-        orb.position.y = 3.7;
-        beaconGroup.add(orb);
-
-        const beamPivot = new THREE.Group();
-        beamPivot.position.y = 2.4;
-
-        const coneRadius = Math.tan(angleWidth * 0.5) * radius;
-        const coneGeo = new THREE.ConeGeometry(coneRadius, radius, 18, 1, true);
-        coneGeo.translate(0, -radius * 0.5, 0);
-        coneGeo.rotateX(-Math.PI / 2);
-
-        const coneMat = new THREE.MeshBasicMaterial({
-          color: 0xffb84d,
-          transparent: true,
-          opacity: 0.16,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending
-        });
-        const coneMesh = new THREE.Mesh(coneGeo, coneMat);
-        beamPivot.add(coneMesh);
-        beaconGroup.add(beamPivot);
-
-        this.group.add(beaconGroup);
-
-        this.twilightBeams.push({
-          pos: new THREE.Vector3(bx, by, bz),
-          beamPivot,
-          orb,
-          radius,
-          angleWidth,
-          speed,
-          phase,
-          minY: tb.minY ?? by - 12,
-          maxY: tb.maxY ?? by + 22
-        });
-      });
-    }
+    (cfg.twilightBeams ?? []).forEach((tb) => {
+      this._addTwilightBeam(tb, false);
+    });
 
     // =========================================================================
     // MECCANICHE DEL SANTUARIO SOLARE (MONDO 5)
@@ -1275,7 +938,6 @@ export class LevelManager {
       });
     }
 
-
     // 4. Gemme Collezionabili
     if (gems.length > 0) {
       const gemGeo = new THREE.OctahedronGeometry(0.42, 0);
@@ -1305,7 +967,7 @@ export class LevelManager {
     this.collectedGems = 0;
     this.totalGems = this.gems.length;
 
-    // 5. Checkpoint Intermedi (sigillati se mutatore 'hardcore' attivo)
+    // 5. Checkpoint Intermedi
     const isHardcore = this.activeMutator === 'hardcore';
     checkpoints.forEach((cpPos) => {
       const [x, y, z] = cpPos;
@@ -1427,6 +1089,369 @@ export class LevelManager {
     player.setSpawn(spawnVec);
     player.respawn(null, null, false);
     player.facingYaw = Math.PI;
+  }
+
+  // ===========================================================================
+  // COSTRUTTORI MODULARI PER CRATERI, PORTALI E PIATTAFORME D'ECLISSI
+  // ===========================================================================
+
+  _addCrater(cr, idx = 0, isBossTemp = false) {
+    const craterRockMat = new THREE.MeshStandardMaterial({
+      color: 0x2b1d24,
+      roughness: 0.92,
+      metalness: 0.12
+    });
+    const lavaOrbMat = new THREE.MeshStandardMaterial({
+      color: 0xff5a1f,
+      emissive: 0xff3d00,
+      emissiveIntensity: 2.0,
+      roughness: 0.25
+    });
+
+    const dirMap = {
+      up: new THREE.Vector3(0, 1, 0),
+      left: new THREE.Vector3(-1, 0, 0),
+      right: new THREE.Vector3(1, 0, 0),
+      forward: new THREE.Vector3(0, 0, -1),
+      back: new THREE.Vector3(0, 0, 1)
+    };
+
+    const [x, y, z] = cr.pos;
+    const dir = Array.isArray(cr.dir)
+      ? new THREE.Vector3(...cr.dir).normalize()
+      : (dirMap[cr.dir || 'up'] || dirMap.up).clone();
+
+    const isVertical = dir.y > 0.7;
+    const range = cr.range ?? cr.height ?? (isVertical ? 5.2 : 6.5);
+    const interval = cr.interval ?? 3.4;
+    const warning = cr.warning ?? 1.15;
+    const duration = cr.duration ?? 0.95;
+    const basePhase = cr.phase ?? idx * 0.7;
+    const phase = isBossTemp ? basePhase - this.time : basePhase;
+
+    const crGroup = new THREE.Group();
+    const muzzlePos = new THREE.Vector3(x, y, z);
+
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: 0xff6a1a,
+      emissive: 0xff2a00,
+      emissiveIntensity: 0.8,
+      roughness: 0.3
+    });
+
+    let magmaCore;
+
+    if (isVertical) {
+      crGroup.position.set(x, y, z);
+
+      const cone = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.56, 0.96, 0.46, 10),
+        craterRockMat
+      );
+      cone.position.y = 0.23;
+      cone.castShadow = true;
+      cone.receiveShadow = true;
+      crGroup.add(cone);
+
+      const rim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.56, 0.09, 8, 14),
+        craterRockMat
+      );
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 0.45;
+      crGroup.add(rim);
+
+      magmaCore = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 10), coreMat);
+      magmaCore.scale.set(1, 0.35, 1);
+      magmaCore.position.y = 0.38;
+      crGroup.add(magmaCore);
+
+      muzzlePos.set(x, y + 0.45, z);
+    } else {
+      const mountX = x + dir.x * 0.42;
+      const mountY = y + 0.15;
+      const mountZ = z + dir.z * 0.42;
+      crGroup.position.set(mountX, mountY, mountZ);
+
+      const yaw = Math.atan2(dir.x, dir.z);
+      crGroup.rotation.y = yaw;
+
+      const bracket = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 1.05, 0.85),
+        craterRockMat
+      );
+      bracket.position.y = -0.15;
+      bracket.castShadow = true;
+      crGroup.add(bracket);
+
+      const roof = new THREE.Mesh(
+        new THREE.ConeGeometry(0.68, 0.72, 4),
+        craterRockMat
+      );
+      roof.rotation.y = Math.PI / 4;
+      roof.position.y = 0.72;
+      roof.castShadow = true;
+      crGroup.add(roof);
+
+      const nozzle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.38, 0.48, 0.48, 10),
+        craterRockMat
+      );
+      nozzle.rotation.x = Math.PI / 2;
+      nozzle.position.set(0, 0.25, 0.46);
+      nozzle.castShadow = true;
+      crGroup.add(nozzle);
+
+      magmaCore = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), coreMat);
+      magmaCore.position.set(0, 0.25, 0.56);
+      crGroup.add(magmaCore);
+
+      muzzlePos.set(
+        mountX + dir.x * 0.65,
+        mountY + 0.25,
+        mountZ + dir.z * 0.65
+      );
+    }
+
+    const streamGroup = new THREE.Group();
+    streamGroup.position.copy(muzzlePos);
+    streamGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    streamGroup.visible = false;
+
+    const beamMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.34, 1, 10),
+      lavaOrbMat
+    );
+    beamMesh.position.y = 0.5;
+    streamGroup.add(beamMesh);
+
+    const orbs = [];
+    const orbGeo = new THREE.DodecahedronGeometry(0.32, 0);
+    for (let k = 0; k < 4; k++) {
+      const orb = new THREE.Mesh(orbGeo, lavaOrbMat);
+      streamGroup.add(orb);
+      orbs.push(orb);
+    }
+
+    this.group.add(crGroup);
+    this.group.add(streamGroup);
+
+    this.craters.push({
+      mesh: crGroup,
+      baseMeshPos: crGroup.position.clone(),
+      magmaCore,
+      streamGroup,
+      beamMesh,
+      orbs,
+      muzzlePos,
+      dir,
+      isVertical,
+      range,
+      interval,
+      warning,
+      duration,
+      phase,
+      activeLength: 0,
+      isErupting: false,
+      smokeAcc: 0,
+      isBossTemp
+    });
+  }
+
+  _addShadowPortal(sp, idx = 0, isBossTemp = false) {
+    const buildPortalNode = (nodeCfg, pairColor) => {
+      const [x, y, z] = nodeCfg.pos;
+      const nArr = nodeCfg.normal ?? [0, 1, 0];
+      const normal = new THREE.Vector3(...nArr).normalize();
+      const radius = nodeCfg.radius ?? 1.35;
+
+      const nodeGroup = new THREE.Group();
+      nodeGroup.position.set(x, y, z).addScaledVector(normal, 0.04);
+      nodeGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+
+      const pool = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius * 0.92, radius, 0.08, 24),
+        new THREE.MeshBasicMaterial({ color: 0x0b0514 })
+      );
+      nodeGroup.add(pool);
+
+      const runeRing = new THREE.Mesh(
+        new THREE.TorusGeometry(radius * 0.95, 0.09, 10, 28),
+        new THREE.MeshStandardMaterial({
+          color: pairColor,
+          emissive: pairColor,
+          emissiveIntensity: 1.8,
+          roughness: 0.2
+        })
+      );
+      runeRing.rotation.x = Math.PI / 2;
+      runeRing.position.y = 0.05;
+      nodeGroup.add(runeRing);
+
+      const glyphs = [];
+      const glyphGeo = new THREE.OctahedronGeometry(0.16, 0);
+      const glyphMat = new THREE.MeshBasicMaterial({ color: pairColor });
+      for (let g = 0; g < 4; g++) {
+        const gl = new THREE.Mesh(glyphGeo, glyphMat);
+        nodeGroup.add(gl);
+        glyphs.push(gl);
+      }
+
+      this.group.add(nodeGroup);
+      return {
+        mesh: nodeGroup,
+        runeRing,
+        glyphs,
+        pos: new THREE.Vector3(x, y, z),
+        normal,
+        radius
+      };
+    };
+
+    const pairColor = sp.color ?? (idx % 2 === 0 ? 0xa855f7 : 0x38bdf8);
+    const nodeA = buildPortalNode(sp.a, pairColor);
+    const nodeB = buildPortalNode(sp.b, pairColor);
+    this.shadowPortals.push({
+      a: nodeA,
+      b: nodeB,
+      color: pairColor,
+      boost: sp.boost ?? 1.0,
+      particleAcc: idx * 0.14,
+      isBossTemp
+    });
+  }
+
+  _addEclipsePlatform(ep, isBossTemp = false) {
+    const [w, h, d] = ep.size;
+    const [x, topY, z] = ep.pos;
+    const centerY = topY - h / 2;
+
+    const platGroup = new THREE.Group();
+    platGroup.position.set(x, centerY, z);
+
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0x24133d,
+      emissive: 0x4c1d95,
+      emissiveIntensity: 0.55,
+      transparent: true,
+      opacity: 0.94,
+      roughness: 0.35
+    });
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: 0xc084fc,
+      emissive: 0x7e22ce,
+      emissiveIntensity: 0.9,
+      transparent: true,
+      opacity: 0.95
+    });
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
+    base.castShadow = true;
+    base.receiveShadow = true;
+    platGroup.add(base);
+
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.2, d + 0.14), rimMat);
+    cap.position.y = h / 2 - 0.08;
+    platGroup.add(cap);
+
+    this.group.add(platGroup);
+
+    const solidObj = {
+      mesh: platGroup,
+      basePos: new THREE.Vector3(x, centerY, z),
+      size: new THREE.Vector3(w, h, d),
+      move: ep.move || null,
+      surface: this.activeMutator === 'ice' ? 'ice' : 'normal',
+      disabled: false,
+      isBossTemp,
+      delta: new THREE.Vector3(),
+      box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
+    };
+    this._updateSolidBox(solidObj);
+    this.solids.push(solidObj);
+
+    this.eclipsePlatforms.push({
+      solid: solidObj,
+      bodyMat,
+      rimMat,
+      litGrace: 0
+    });
+  }
+
+  _addTwilightBeam(tb, isBossTemp = false) {
+    const towerMat = new THREE.MeshStandardMaterial({ color: 0x161224, roughness: 0.7, metalness: 0.3 });
+    const sunOrbMat = new THREE.MeshStandardMaterial({
+      color: 0xffd166,
+      emissive: 0xff9f1c,
+      emissiveIntensity: 2.0
+    });
+
+    const [bx, by, bz] = tb.pos;
+    const radius = tb.radius ?? 26;
+    const angleWidth = tb.angleWidth ?? 0.62;
+    const speed = tb.speed ?? 0.7;
+    const basePhase = tb.phase ?? 0;
+    const phase = isBossTemp ? basePhase - this.time * speed : basePhase;
+
+    const beaconGroup = new THREE.Group();
+    beaconGroup.position.set(bx, by, bz);
+
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 3.2, 8), towerMat);
+    pillar.position.y = 1.6;
+    pillar.castShadow = true;
+    beaconGroup.add(pillar);
+
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 0), sunOrbMat);
+    orb.position.y = 3.7;
+    beaconGroup.add(orb);
+
+    const beamPivot = new THREE.Group();
+    beamPivot.position.y = 2.4;
+
+    const coneRadius = Math.tan(angleWidth * 0.5) * radius;
+    const coneGeo = new THREE.ConeGeometry(coneRadius, radius, 18, 1, true);
+    coneGeo.translate(0, -radius * 0.5, 0);
+    coneGeo.rotateX(-Math.PI / 2);
+
+    const coneMat = new THREE.MeshBasicMaterial({
+      color: 0xffb84d,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const coneMesh = new THREE.Mesh(coneGeo, coneMat);
+    beamPivot.add(coneMesh);
+    beaconGroup.add(beamPivot);
+
+    this.group.add(beaconGroup);
+
+    this.twilightBeams.push({
+      mesh: beaconGroup,
+      pos: new THREE.Vector3(bx, by, bz),
+      beamPivot,
+      orb,
+      radius,
+      angleWidth,
+      speed,
+      phase,
+      minY: tb.minY ?? by - 12,
+      maxY: tb.maxY ?? by + 22,
+      isBossTemp
+    });
+  }
+
+  _disposeObject3D(obj) {
+    if (!obj) return;
+    this.group.remove(obj);
+    obj.traverse((child) => {
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) {
+        if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+        else child.material.dispose();
+      }
+    });
   }
 
   getActiveEchoConfig(playerPos) {
@@ -2211,11 +2236,6 @@ export class LevelManager {
       }
     }
 
-    // 3k. Aggiornamento Boss di Fine Mondo
-    if (this.bossState) {
-      this._updateBoss(dt, particles, player, audio);
-    }
-
     // 3j. Campane dell'Alba (Risonanza Armonica)
     for (let i = 0; i < this.dawnBells.length; i++) {
       const db = this.dawnBells[i];
@@ -2298,6 +2318,7 @@ export class LevelManager {
         }
       }
     }
+
     // 3k. Aggiornamento Boss di Fine Mondo
     if (this.bossState) {
       this._updateBoss(dt, particles, player, audio);
@@ -2606,6 +2627,7 @@ export class LevelManager {
     const accentColor = cfg.accentColor ?? 0xffd166;
     const eyeColor = cfg.eyeColor ?? 0xff3b5c;
     const beamColor = cfg.beamColor ?? 0xff4e6a;
+    const beamEmissive = cfg.beamEmissive ?? 0xff1f4b;
 
     const goldMat = new THREE.MeshStandardMaterial({
       color: accentColor,
@@ -2619,7 +2641,6 @@ export class LevelManager {
       emissive: eyeColor,
       emissiveIntensity: 2.0
     });
-
 
     // Torso monolitico
     const torso = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.6, 3.4), stoneMat);
@@ -2702,7 +2723,7 @@ export class LevelManager {
     const beams = [];
     const bossBeamMat = new THREE.MeshStandardMaterial({
       color: beamColor,
-      emissive: 0xff1f4b,
+      emissive: beamEmissive,
       emissiveIntensity: 2.0,
       roughness: 0.2
     });
@@ -2733,6 +2754,9 @@ export class LevelManager {
       name: cfg.name ?? 'Guardiano del Mondo',
       defeatToast: cfg.defeatToast ?? null,
       arenaSpots: cfg.arenaSpots ?? null,
+      columnOuterColor: cfg.columnOuterColor ?? 0xffd166,
+      columnInnerColor: cfg.columnInnerColor ?? 0xff4e6a,
+      columnBeamColor: cfg.columnBeamColor ?? 0xff9f1c,
       maxHp: cfg.maxHp ?? 3,
       hp: cfg.maxHp ?? 3,
       phase: 1,
@@ -2945,6 +2969,30 @@ export class LevelManager {
       });
     });
 
+    // Meccaniche tematiche temporanee (Mondo 3: Crateri | Mondo 4: Eclissi & Portali)
+    (template.craters ?? []).forEach((cr, idx) => {
+      this._addCrater(cr, idx, true);
+    });
+
+    (template.eclipsePlatforms ?? []).forEach((ep) => {
+      this._addEclipsePlatform(ep, true);
+      if (particles) {
+        particles.spawnRing(new THREE.Vector3(ep.pos[0], ep.pos[1] + 0.1, ep.pos[2]), 0xc084fc, 0.5, 2.8, 0.45);
+      }
+    });
+
+    (template.twilightBeams ?? []).forEach((tb) => {
+      this._addTwilightBeam(tb, true);
+    });
+
+    (template.shadowPortals ?? []).forEach((sp, idx) => {
+      this._addShadowPortal(sp, idx, true);
+      if (particles) {
+        particles.spawnRing(new THREE.Vector3(...sp.a.pos), 0xa855f7, 0.4, 2.4, 0.4);
+        particles.spawnRing(new THREE.Vector3(...sp.b.pos), 0x38bdf8, 0.4, 2.4, 0.4);
+      }
+    });
+
     b.activeParkour = {
       name: template.name,
       group: pkGroup,
@@ -2969,14 +3017,39 @@ export class LevelManager {
       player.grounded = false;
     }
 
-    const pkGroup = b.activeParkour.group;
-    this.group.remove(pkGroup);
-    pkGroup.traverse((obj) => {
-      if (obj.geometry) obj.geometry.dispose();
-      if (obj.material) obj.material.dispose();
-    });
+    this._disposeObject3D(b.activeParkour.group);
 
+    for (let i = 0; i < this.solids.length; i++) {
+      if (this.solids[i].isBossTemp) {
+        this._disposeObject3D(this.solids[i].mesh);
+      }
+    }
     this.solids = this.solids.filter((s) => !s.isBossTemp);
+    this.eclipsePlatforms = this.eclipsePlatforms.filter((ep) => !ep.solid.isBossTemp);
+
+    for (let i = 0; i < this.twilightBeams.length; i++) {
+      if (this.twilightBeams[i].isBossTemp) {
+        this._disposeObject3D(this.twilightBeams[i].mesh);
+      }
+    }
+    this.twilightBeams = this.twilightBeams.filter((tb) => !tb.isBossTemp);
+
+    for (let i = 0; i < this.shadowPortals.length; i++) {
+      if (this.shadowPortals[i].isBossTemp) {
+        this._disposeObject3D(this.shadowPortals[i].a.mesh);
+        this._disposeObject3D(this.shadowPortals[i].b.mesh);
+      }
+    }
+    this.shadowPortals = this.shadowPortals.filter((sp) => !sp.isBossTemp);
+
+    for (let i = 0; i < this.craters.length; i++) {
+      if (this.craters[i].isBossTemp) {
+        this._disposeObject3D(this.craters[i].mesh);
+        this._disposeObject3D(this.craters[i].streamGroup);
+      }
+    }
+    this.craters = this.craters.filter((cr) => !cr.isBossTemp);
+
     this.jumpPads = this.jumpPads.filter((jp) => !jp.isBossTemp);
     this.hazards = this.hazards.filter((hz) => !hz.isBossTemp);
 
@@ -2985,7 +3058,8 @@ export class LevelManager {
   }
 
   _spawnBossJudgmentColumn(player) {
-    const arenaSpots = this.bossState?.arenaSpots || [
+    const b = this.bossState;
+    const arenaSpots = b?.arenaSpots || [
       [0, 0, 4.5],
       [-10.5, 0.5, -2.5],
       [-11.5, 1.0, -14.5],
@@ -2995,7 +3069,6 @@ export class LevelManager {
     ];
 
     let target = arenaSpots[Math.floor(Math.random() * arenaSpots.length)];
-    // Mira vicino al giocatore se si trova nell'arena
     if (player && player.pos.y < 4.5) {
       target = [player.pos.x, Math.max(0, player.pos.y), player.pos.z];
     }
@@ -3010,7 +3083,7 @@ export class LevelManager {
     const outerFloorRing = new THREE.Mesh(
       new THREE.RingGeometry(radius * 0.88, radius * 1.02, 28),
       new THREE.MeshBasicMaterial({
-        color: 0xffd166,
+        color: b?.columnOuterColor ?? 0xffd166,
         transparent: true,
         opacity: 0.65,
         side: THREE.DoubleSide,
@@ -3024,7 +3097,7 @@ export class LevelManager {
     const innerShrinkRing = new THREE.Mesh(
       new THREE.RingGeometry(0.15, radius * 0.92, 28),
       new THREE.MeshBasicMaterial({
-        color: 0xff4e6a,
+        color: b?.columnInnerColor ?? 0xff4e6a,
         transparent: true,
         opacity: 0.42,
         side: THREE.DoubleSide,
@@ -3038,7 +3111,7 @@ export class LevelManager {
     const guideRay = new THREE.Mesh(
       new THREE.CylinderGeometry(0.14, 0.14, height, 10, 1, true),
       new THREE.MeshBasicMaterial({
-        color: 0xffe066,
+        color: b?.columnOuterColor ?? 0xffe066,
         transparent: true,
         opacity: 0.35,
         depthWrite: false,
@@ -3067,7 +3140,7 @@ export class LevelManager {
     const outerBeam = new THREE.Mesh(
       new THREE.CylinderGeometry(radius * 0.98, radius * 1.04, height, 20, 1, true),
       new THREE.MeshBasicMaterial({
-        color: 0xff9f1c,
+        color: b?.columnBeamColor ?? 0xff9f1c,
         transparent: true,
         opacity: 0.52,
         side: THREE.DoubleSide,
@@ -3081,7 +3154,6 @@ export class LevelManager {
     colGroup.add(pillarGroup);
     this.group.add(colGroup);
 
-    // Usa il sistema judgmentColumns esistente con auto-pulizia a fine colpo
     this.judgmentColumns.push({
       mesh: colGroup,
       basePos: new THREE.Vector3(bx, by, bz),
@@ -3111,7 +3183,6 @@ export class LevelManager {
 
     b.hitCooldown = Math.max(0, b.hitCooldown - dt);
 
-    // Sequenza di sconfitta
     if (b.defeated) {
       b.defeatTimer += dt;
       b.bodyGroup.position.y = 2.5 - b.defeatTimer * 1.8;
@@ -3127,20 +3198,18 @@ export class LevelManager {
       return;
     }
 
-    // Animazione idle / reazione danno del Guardiano
     if (b.hurtAnim > 0) {
       b.hurtAnim = Math.max(0, b.hurtAnim - dt * 2.2);
       b.bodyGroup.position.y = 2.5 - Math.sin(b.hurtAnim * Math.PI) * 0.75;
       b.bodyGroup.rotation.x = -Math.sin(b.hurtAnim * Math.PI) * 0.22;
     } else {
       b.bodyGroup.position.y = 2.5 + Math.sin(this.time * 2.1) * 0.22;
-      b.bodyGroup.rotation.x = b.activeParkour ? 0.14 : 0; // Si china leggermente quando il nucleo è esposto
+      b.bodyGroup.rotation.x = b.activeParkour ? 0.14 : 0;
     }
 
     b.shoulderL.position.y = 4.1 + Math.sin(this.time * 3.0) * 0.25;
     b.shoulderR.position.y = 4.1 + Math.cos(this.time * 3.0) * 0.25;
 
-    // Stato del Nucleo Cranico (esposto durante i mini-parkour)
     const isVulnerable = Boolean(b.activeParkour);
     b.headCore.rotation.y += dt * (isVulnerable ? 4.2 : 1.1);
     b.crownRingA.rotation.z += dt * (isVulnerable ? 3.2 : 0.8);
@@ -3161,14 +3230,12 @@ export class LevelManager {
       b.coreMat.emissiveIntensity = 0.5;
     }
 
-    // Guarda verso il giocatore
     if (player) {
       const targetYaw = Math.atan2(player.pos.x - b.pos.x, player.pos.z - b.pos.z);
       const diff = Math.atan2(Math.sin(targetYaw - b.headGroup.rotation.y), Math.cos(targetYaw - b.headGroup.rotation.y));
       b.headGroup.rotation.y += diff * Math.min(1, dt * 4);
     }
 
-    // Gestione Fasci Rotanti del Boss
     const beamSpeeds = [0.85, 1.12, 1.42];
     const activeBeamCount = b.phase === 1 ? 1 : 2;
     const spd = beamSpeeds[Math.min(2, b.phase - 1)];
@@ -3191,7 +3258,6 @@ export class LevelManager {
       }
     }
 
-    // Colonne di Giudizio periodiche
     const colCooldowns = [3.6, 2.7, 2.1];
     b.columnTimer -= dt;
     if (b.columnTimer <= 0) {
@@ -3202,7 +3268,6 @@ export class LevelManager {
       }
     }
 
-    // Pulizia delle Colonne di Giudizio temporanee del Boss
     for (let i = this.judgmentColumns.length - 1; i >= 0; i--) {
       const jc = this.judgmentColumns[i];
       if (jc.oneShotLife !== undefined) {
@@ -3218,7 +3283,6 @@ export class LevelManager {
       }
     }
 
-    // Ciclo Mini-Parkour Tematici
     if (b.activeParkour) {
       b.parkourTimer -= dt;
       if (b.parkourTimer <= 0) {
@@ -3240,7 +3304,6 @@ export class LevelManager {
     const b = this.bossState;
     if (!b) return;
 
-    // Completamento livello al termine dell'animazione di sconfitta
     if (b.defeated) {
       if (b.defeatTimer >= 1.65) {
         b.defeatTimer = -999;
@@ -3255,7 +3318,6 @@ export class LevelManager {
     const pCenter = new THREE.Vector3(player.pos.x, player.pos.y + 0.75, player.pos.z);
     const distToHead = pCenter.distanceTo(b.headWorldPos);
 
-    // Il giocatore colpisce la testa/nucleo saltandoci sopra, con Schianto o con Scatto
     const isAttacking =
       player.isPounding ||
       player.justPounded ||
@@ -3267,7 +3329,6 @@ export class LevelManager {
       b.hitCooldown = 1.2;
       b.hurtAnim = 1.0;
 
-      // Rimbalzo sicuro verso l'arena con invulnerabilità temporanea
       const pushDir = new THREE.Vector3(player.pos.x - b.pos.x, 0, player.pos.z - b.pos.z);
       if (pushDir.lengthSq() < 0.01) pushDir.set(0, 0, 1);
       pushDir.normalize();
