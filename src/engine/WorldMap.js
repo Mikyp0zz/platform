@@ -346,7 +346,7 @@ export class WorldMap {
     // Segnaposto giocatore che viaggia tra le isole
     this.pawn = new THREE.Group();
 
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fc, roughness: 0.3, metalness: 0.2 });
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe4e483, roughness: 0.3, metalness: 0.2 });
     const goldMat = new THREE.MeshStandardMaterial({ color: 0xffb83d, roughness: 0.3, metalness: 0.65 });
     const glowMat = new THREE.MeshStandardMaterial({
       color: 0x38e8ff,
@@ -387,10 +387,10 @@ export class WorldMap {
     const ctx = canvas.getContext('2d');
 
     ctx.fillStyle = locked
-      ? 'rgba(28, 12, 24, 0.92)'
+      ? 'rgba(28, 12, 24, 0.95)'
       : isSelected
-        ? 'rgba(14, 24, 44, 0.92)'
-        : 'rgba(14, 24, 44, 0.74)';
+        ? 'rgba(18, 28, 54, 0.96)'
+        : 'rgba(10, 15, 30, 0.94)';
     ctx.beginPath();
     ctx.roundRect(16, 16, 528, 120, 26);
     ctx.fill();
@@ -426,8 +426,14 @@ export class WorldMap {
     const tex = new THREE.CanvasTexture(canvas);
     if ('colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
 
-    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: false,
+      fog: false
+    });
     const sprite = new THREE.Sprite(mat);
+    sprite.renderOrder = 10;
     sprite.scale.set(5.9, 1.6, 1);
     return sprite;
   }

@@ -149,28 +149,28 @@ export const WORLDS = [
     name: 'Rovine Solari',
     startLevelIndex: 0,
     levelCount: WORLD1_LEVELS.length,
-    theme: level1.theme
+    theme: level1_2.theme
   },
   {
     worldNumber: 2,
     name: level2.name,
     startLevelIndex: W2_START,
     levelCount: WORLD2_LEVELS.length,
-    theme: level2.theme
+    theme: level2_2.theme
   },
   {
     worldNumber: 3,
     name: level3.name,
     startLevelIndex: W3_START,
     levelCount: WORLD3_LEVELS.length,
-    theme: level3.theme
+    theme: level3_2.theme
   },
   {
     worldNumber: 4,
     name: level4.name,
     startLevelIndex: W4_START,
     levelCount: WORLD4_LEVELS.length,
-    theme: level4.theme
+    theme: level4_2.theme
   },
   {
     worldNumber: 5,
