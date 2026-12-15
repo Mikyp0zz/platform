@@ -63,6 +63,15 @@
 
   <!-- Start Screen (Mappa Mondi 3D + Selezione Livelli + Skin) -->
   <div class="overlay active" id="menu-overlay">
+    <!-- Toggle Esplorazione Mappa in Alto a Sinistra -->
+    <div class="menu-top-left" id="menu-explore-bar">
+      <button class="btn-explore-toggle" id="btn-toggle-map-explore" type="button" aria-pressed="false">
+        <span class="explore-toggle-icon">🧭</span>
+        <span class="explore-toggle-text">VIAGGIA DI PERSONA</span>
+        <span class="explore-toggle-pill" id="map-explore-state">OFF</span>
+      </button>
+    </div>
+
     <!-- Fase 1: Selezione Mondo -->
     <div class="menu-bottom" id="menu-world-view">
       <div class="menu-header">
@@ -72,7 +81,7 @@
       </div>
 
       <h2 id="menu-world-title" class="menu-world-title">Rovine Solari</h2>
-      <p class="menu-hint">Clicca un'isola o usa ← → per scegliere • Trascina per ruotare • Invio per i livelli</p>
+      <p class="menu-hint" id="menu-hint">Clicca un'isola o usa ← → per scegliere • Trascina per ruotare • Invio per i livelli</p>
 
       <div class="menu-controls-bar">
         <div class="level-grid" id="level-grid"></div>

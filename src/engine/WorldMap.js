@@ -14,6 +14,7 @@ export class WorldMap {
     this.scene.add(this.group);
 
     this.visible = true;
+    this.exploreMode = false;
     this.time = 0;
     this.selectedIndex = 0;
     this.hoveredIndex = -1;
@@ -27,14 +28,32 @@ export class WorldMap {
     this.getGemProgress = typeof gemOptions.getGemProgress === 'function' ? gemOptions.getGemProgress : null;
     this.onLockedClick = typeof gemOptions.onLockedClick === 'function' ? gemOptions.onLockedClick : null;
 
+    // Adattatore compatibile con Player.update() per viaggiare di persona nella mappa
+    this.exploreWorld = {
+      solids: [],
+      jumpPads: [],
+      killY: -6.5,
+      isInfiniteTower: false,
+      checkHazards: () => false,
+      getActiveEchoConfig: () => null
+    };
+    this._dynamicColliders = [];
+    this.portalTriggerCooldown = 0;
+
     // Camera e input mappa
     this.camTarget = new THREE.Vector3();
     this.camPos = new THREE.Vector3(0, 14, 22);
     this.orbitYaw = 0;
+    this.exploreYaw = 0;
+    this.explorePitch = 0.36;
+    this._exploreLook = new THREE.Vector3();
+    this._exploreCamPos = new THREE.Vector3();
+
     this.isDragging = false;
     this._downX = 0;
     this._downY = 0;
     this._lastX = 0;
+    this._lastY = 0;
 
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2(-99, -99);
@@ -74,6 +93,53 @@ export class WorldMap {
       this.applyEnvironment();
       this._refreshLabels();
     }
+  }
+
+  setExploreMode(enabled, player = null) {
+    this.exploreMode = Boolean(enabled);
+    this.portalTriggerCooldown = 0.85;
+
+    if (this.exploreMode) {
+      this.hoveredIndex = -1;
+      this.domElement.style.cursor = 'grab';
+      if (this.pawn) this.pawn.visible = false;
+
+      if (player) {
+        const node = this.nodes[this.selectedIndex] || this.nodes[0];
+        const spawn = node
+          ? new THREE.Vector3(node.group.position.x, node.group.position.y + 0.65, node.group.position.z + 1.45)
+          : new THREE.Vector3(0, 1, 0);
+
+        player.setMutator('none');
+        player.setSpawn(spawn);
+        player.respawn(null, null, false, false);
+        player.facingYaw = Math.PI;
+        player.root.visible = true;
+        player.dropShadow.visible = true;
+
+        this.exploreYaw = 0;
+        this.explorePitch = 0.36;
+        this._exploreLook.set(player.pos.x, player.pos.y + 1.35, player.pos.z);
+        this._exploreCamPos.set(player.pos.x, player.pos.y + 4.4, player.pos.z + 7.8);
+      }
+    } else {
+      if (player) {
+        player.root.visible = false;
+        player.dropShadow.visible = false;
+        player.vel.set(0, 0, 0);
+      }
+      const node = this.nodes[this.selectedIndex];
+      if (node && this.pawn) {
+        this.pawnPos.copy(node.islandPos);
+        this.pawn.position.copy(this.pawnPos);
+        this.pawn.visible = true;
+      }
+      this.orbitYaw = THREE.MathUtils.clamp(this.orbitYaw, -0.65, 0.65);
+    }
+  }
+
+  getExploreCameraYaw() {
+    return this.exploreYaw;
   }
 
   setGemProgress(collected, total) {
@@ -127,6 +193,49 @@ export class WorldMap {
     }
     if (this.onSelect) {
       this.onSelect(this.selectedIndex, true);
+    }
+  }
+
+  _registerDynamicSolid({ getCenter, size, surface = 'normal' }) {
+    const c = getCenter();
+    const solid = {
+      disabled: false,
+      surface,
+      size: new THREE.Vector3(size[0], size[1], size[2]),
+      delta: new THREE.Vector3(),
+      prevCenter: c.clone(),
+      box: {
+        minX: c.x - size[0] * 0.5,
+        maxX: c.x + size[0] * 0.5,
+        minY: c.y - size[1] * 0.5,
+        maxY: c.y + size[1] * 0.5,
+        minZ: c.z - size[2] * 0.5,
+        maxZ: c.z + size[2] * 0.5
+      }
+    };
+    this.exploreWorld.solids.push(solid);
+    this._dynamicColliders.push({ solid, getCenter });
+    return solid;
+  }
+
+  _syncExploreColliders() {
+    for (let i = 0; i < this._dynamicColliders.length; i++) {
+      const entry = this._dynamicColliders[i];
+      const s = entry.solid;
+      const c = entry.getCenter();
+
+      s.delta.subVectors(c, s.prevCenter);
+      s.prevCenter.copy(c);
+
+      const hx = s.size.x * 0.5;
+      const hy = s.size.y * 0.5;
+      const hz = s.size.z * 0.5;
+      s.box.minX = c.x - hx;
+      s.box.maxX = c.x + hx;
+      s.box.minY = c.y - hy;
+      s.box.maxY = c.y + hy;
+      s.box.minZ = c.z - hz;
+      s.box.maxZ = c.z + hz;
     }
   }
 
@@ -188,12 +297,12 @@ export class WorldMap {
       const trimColor = theme.trim ?? 0x4bbf8a;
       const accentColor = theme.moving ?? 0x38e8ff;
 
-      // Disposizione ad arco panoramico facile da espandere aggiungendo altri mondi
       const t = count > 1 ? idx / (count - 1) : 0.5;
       const x = startX + idx * spacingX;
       const z = Math.sin(t * Math.PI) * -6.5 + (idx % 2 === 0 ? 1.8 : -1.8);
       const isTower = Boolean(item.isInfiniteTower);
       const y = idx * 0.55 + (isTower ? 2.6 : 0);
+      const islandScale = isTower ? 1.22 : 1.0;
 
       const nodeGroup = new THREE.Group();
       nodeGroup.position.set(x, y, z);
@@ -203,20 +312,39 @@ export class WorldMap {
       const underMat = new THREE.MeshStandardMaterial({ color: 0x262d3f, roughness: 0.85 });
 
       // Isola principale (cilindro + bordo + cono inferiore)
-      const islandTop = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 2.7, 1.1, 12), stoneMat);
+      const islandTop = new THREE.Mesh(
+        new THREE.CylinderGeometry(3.1 * islandScale, 2.7 * islandScale, 1.1, 12),
+        stoneMat
+      );
       islandTop.castShadow = true;
       islandTop.receiveShadow = true;
       nodeGroup.add(islandTop);
 
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(3.25, 3.25, 0.28, 12), trimMat);
+      const rim = new THREE.Mesh(
+        new THREE.CylinderGeometry(3.25 * islandScale, 3.25 * islandScale, 0.28, 12),
+        trimMat
+      );
       rim.position.y = 0.48;
       rim.receiveShadow = true;
       nodeGroup.add(rim);
 
-      const bottomCone = new THREE.Mesh(new THREE.ConeGeometry(2.65, 3.4, 8), underMat);
+      const bottomCone = new THREE.Mesh(
+        new THREE.ConeGeometry(2.65 * islandScale, 3.4, 8),
+        underMat
+      );
       bottomCone.rotation.x = Math.PI;
       bottomCone.position.y = -2.2;
       nodeGroup.add(bottomCone);
+
+      const portalMat = new THREE.MeshStandardMaterial({
+        color: accentColor,
+        emissive: accentColor,
+        emissiveIntensity: 1.1,
+        roughness: 0.25,
+        metalness: 0.6
+      });
+
+      let portalLocalOffset = new THREE.Vector3(0, 1.95, 0);
 
       if (isTower) {
         // Guglia verticale monumentale che svetta sopra gli altri mondi
@@ -233,8 +361,8 @@ export class WorldMap {
           roughness: 0.2
         });
         const tiers = [
-          { rTop: 1.55, rBot: 2.15, h: 3.2, y: 2.1 },
-          { rTop: 1.05, rBot: 1.5, h: 3.4, y: 5.3 },
+          { rTop: 1.4, rBot: 1.9, h: 3.2, y: 2.1 },
+          { rTop: 1.0, rBot: 1.4, h: 3.4, y: 5.3 },
           { rTop: 0.55, rBot: 1.0, h: 3.6, y: 8.6 },
           { rTop: 0.05, rBot: 0.52, h: 2.8, y: 11.7 }
         ];
@@ -255,29 +383,27 @@ export class WorldMap {
           band.position.y = tr.y - tr.h * 0.45 + tIdx * 0.05;
           nodeGroup.add(band);
         });
+
+        // Portale d'ingresso alla base della Torre per chi viaggia a piedi
+        const baseGate = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.1, 10, 32), portalMat);
+        baseGate.position.set(0, 1.85, 2.55);
+        nodeGroup.add(baseGate);
+        portalLocalOffset.set(0, 1.85, 2.55);
       } else {
         for (let p = 0; p < 3; p++) {
           const ang = (p / 3) * Math.PI * 2 + idx;
           const pillarH = 0.7 + ((idx + p) % 3) * 0.45;
           const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.55, pillarH, 0.55), trimMat);
-          pillar.position.set(Math.cos(ang) * 2.15, 0.6 + pillarH / 2, Math.sin(ang) * 2.15);
+          pillar.position.set(Math.cos(ang) * 2.25, 0.6 + pillarH / 2, Math.sin(ang) * 2.25);
           pillar.castShadow = true;
           nodeGroup.add(pillar);
         }
       }
-      
-      const portalMat = new THREE.MeshStandardMaterial({
-        color: accentColor,
-        emissive: accentColor,
-        emissiveIntensity: 1.1,
-        roughness: 0.25,
-        metalness: 0.6
-      });
+
       const portalRing = new THREE.Mesh(
         new THREE.TorusGeometry(1.15, 0.1, 10, 32),
         portalMat
       );
-
       portalRing.position.y = isTower ? 13.8 : 1.95;
       nodeGroup.add(portalRing);
 
@@ -285,19 +411,9 @@ export class WorldMap {
       labelSprite.position.set(0, isTower ? 16.0 : 4.1, 0);
       nodeGroup.add(labelSprite);
 
-      // Piccoli dettagli scenografici sull'isola
-      for (let p = 0; p < 3; p++) {
-        const ang = (p / 3) * Math.PI * 2 + idx;
-        const pillarH = 0.7 + ((idx + p) % 3) * 0.45;
-        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.55, pillarH, 0.55), trimMat);
-        pillar.position.set(Math.cos(ang) * 2.15, 0.6 + pillarH / 2, Math.sin(ang) * 2.15);
-        pillar.castShadow = true;
-        nodeGroup.add(pillar);
-      }
-
       // Collider invisibile leggermente più ampio per facilitare il click col mouse
       const hitMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(3.5, 3.5, 4.2, 12),
+        new THREE.CylinderGeometry(3.5 * islandScale, 3.5 * islandScale, 4.2, 12),
         new THREE.MeshBasicMaterial({ visible: false })
       );
       hitMesh.position.y = 1.4;
@@ -307,18 +423,35 @@ export class WorldMap {
 
       this.group.add(nodeGroup);
 
+      // Due rettangoli incrociati approssimano la piattaforma circolare senza angoli invisibili
+      const wMajor = 5.8 * islandScale;
+      const wMinor = 4.0 * islandScale;
+      const deckSurface = theme.moving === 0x7ee8ff ? 'ice' : 'normal';
+
+      this._registerDynamicSolid({
+        getCenter: () => new THREE.Vector3(nodeGroup.position.x, nodeGroup.position.y - 0.18, nodeGroup.position.z),
+        size: [wMajor, 1.6, wMinor],
+        surface: deckSurface
+      });
+      this._registerDynamicSolid({
+        getCenter: () => new THREE.Vector3(nodeGroup.position.x, nodeGroup.position.y - 0.18, nodeGroup.position.z),
+        size: [wMinor, 1.6, wMajor],
+        surface: deckSurface
+      });
+
       this.nodes.push({
         index: idx,
         data: item,
         group: nodeGroup,
         portalRing,
+        portalLocalOffset,
         labelSprite,
         baseY: y,
         islandPos: new THREE.Vector3(x, y + 0.65, z)
       });
     });
 
-    // Ponti di pietre fluttuanti tra un mondo e il successivo
+    // Ponti di pietre fluttuanti camminabili tra un mondo e il successivo
     const bridgeMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0x38e8ff,
@@ -332,18 +465,27 @@ export class WorldMap {
       const steps = 4;
       for (let s = 1; s <= steps; s++) {
         const f = s / (steps + 1);
-        const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.4, 0.25, 8), bridgeMat);
+        const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.66, 0.32, 8), bridgeMat);
+        stone.castShadow = true;
+        stone.receiveShadow = true;
         const pos = new THREE.Vector3().lerpVectors(a, b, f);
-        pos.y += Math.sin(f * Math.PI) * 0.45 - 0.2;
+        pos.y += Math.sin(f * Math.PI) * 0.45 - 0.18;
         stone.position.copy(pos);
         this.group.add(stone);
+
+        this._registerDynamicSolid({
+          getCenter: () => new THREE.Vector3(stone.position.x, stone.position.y - 0.04, stone.position.z),
+          size: [1.45, 0.4, 1.45],
+          surface: 'normal'
+        });
+
         this.pathStones.push({ mesh: stone, baseY: pos.y, phase: i * 1.5 + s * 0.6 });
       }
     }
   }
 
   _buildPawn() {
-    // Segnaposto giocatore che viaggia tra le isole
+    // Segnaposto giocatore in modalità panoramica
     this.pawn = new THREE.Group();
 
     const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe4e483, roughness: 0.3, metalness: 0.2 });
@@ -440,7 +582,7 @@ export class WorldMap {
 
   _refreshLabels() {
     this.nodes.forEach((node, idx) => {
-      const selected = idx === this.selectedIndex || idx === this.hoveredIndex;
+      const selected = idx === this.selectedIndex || (!this.exploreMode && idx === this.hoveredIndex);
       const oldMap = node.labelSprite.material.map;
       const fresh = this._createLabelSprite(idx, node.data, selected);
       node.labelSprite.material.map = fresh.material.map;
@@ -472,8 +614,16 @@ export class WorldMap {
 
       if (this.isDragging) {
         const dx = e.clientX - this._lastX;
+        const dy = e.clientY - this._lastY;
         this._lastX = e.clientX;
-        this.orbitYaw = THREE.MathUtils.clamp(this.orbitYaw - dx * 0.005, -0.65, 0.65);
+        this._lastY = e.clientY;
+
+        if (this.exploreMode) {
+          this.exploreYaw -= dx * 0.0065;
+          this.explorePitch = THREE.MathUtils.clamp(this.explorePitch + dy * 0.005, 0.1, 1.08);
+        } else {
+          this.orbitYaw = THREE.MathUtils.clamp(this.orbitYaw - dx * 0.005, -0.65, 0.65);
+        }
       }
     });
 
@@ -484,11 +634,20 @@ export class WorldMap {
       this._downX = e.clientX;
       this._downY = e.clientY;
       this._lastX = e.clientX;
+      this._lastY = e.clientY;
+      if (this.exploreMode) {
+        this.domElement.style.cursor = 'grabbing';
+      }
     });
 
     window.addEventListener('pointerup', (e) => {
       if (!this.visible || !this.isDragging) return;
       this.isDragging = false;
+
+      if (this.exploreMode) {
+        this.domElement.style.cursor = 'grab';
+        return;
+      }
 
       const moved = Math.hypot(e.clientX - this._downX, e.clientY - this._downY);
       if (moved < 6 && this.hoveredIndex >= 0) {
@@ -501,16 +660,19 @@ export class WorldMap {
     });
   }
 
-  update(dt, camera) {
+  update(dt, camera, player = null) {
     if (!this.visible) return;
     this.time += dt;
+    this.portalTriggerCooldown = Math.max(0, this.portalTriggerCooldown - dt);
 
-    // Hover detection
-    const hitIdx = this._pickNode(camera);
-    if (hitIdx !== this.hoveredIndex) {
-      this.hoveredIndex = hitIdx;
-      this.domElement.style.cursor = hitIdx >= 0 ? 'pointer' : 'grab';
-      this._refreshLabels();
+    // Hover detection solo in vista panoramica
+    if (!this.exploreMode) {
+      const hitIdx = this._pickNode(camera);
+      if (hitIdx !== this.hoveredIndex) {
+        this.hoveredIndex = hitIdx;
+        this.domElement.style.cursor = hitIdx >= 0 ? 'pointer' : 'grab';
+        this._refreshLabels();
+      }
     }
 
     // Animazione isole e portali
@@ -528,12 +690,68 @@ export class WorldMap {
       s.mesh.position.y = s.baseY + Math.sin(this.time * 2.2 + s.phase) * 0.12;
     });
 
+    // Aggiorna i collider AABB per la fisica del personaggio
+    this._syncExploreColliders();
+
     // Nuvole
     this.clouds.forEach((c) => {
       c.mesh.position.y = c.baseY + Math.sin(this.time * 0.6 + c.phase) * 0.35;
     });
 
-    // Movimento fluido del segnaposto giocatore verso l'isola selezionata
+    if (this.exploreMode && player) {
+      // Selezione automatica dell'isola più vicina al personaggio
+      let nearestIdx = -1;
+      let nearestDist = 4.6;
+      for (let i = 0; i < this.nodes.length; i++) {
+        const n = this.nodes[i];
+        const distXZ = Math.hypot(player.pos.x - n.group.position.x, player.pos.z - n.group.position.z);
+        if (distXZ < nearestDist) {
+          nearestDist = distXZ;
+          nearestIdx = i;
+        }
+      }
+
+      if (nearestIdx >= 0 && nearestIdx !== this.selectedIndex) {
+        this.selectNode(nearestIdx, true);
+        const n = this.nodes[nearestIdx];
+        player.setSpawn(new THREE.Vector3(n.group.position.x, n.group.position.y + 0.65, n.group.position.z + 1.45));
+      }
+
+      // Ingresso automatico nel mondo toccando il portale dell'isola
+      const activeNode = this.nodes[this.selectedIndex];
+      if (activeNode && this.portalTriggerCooldown <= 0) {
+        const portalX = activeNode.group.position.x + activeNode.portalLocalOffset.x;
+        const portalY = activeNode.group.position.y + activeNode.portalLocalOffset.y;
+        const portalZ = activeNode.group.position.z + activeNode.portalLocalOffset.z;
+        const playerCenterY = player.pos.y + 0.75;
+
+        if (Math.hypot(player.pos.x - portalX, playerCenterY - portalY, player.pos.z - portalZ) < 1.55) {
+          this.portalTriggerCooldown = 1.4;
+          player.vel.set(0, 0, 0);
+          this.launchSelected();
+          return;
+        }
+      }
+
+      // Camera orbitale 360° centrata sul personaggio
+      const desiredLook = new THREE.Vector3(player.pos.x, player.pos.y + 1.35, player.pos.z);
+      this._exploreLook.lerp(desiredLook, Math.min(1, dt * 14));
+
+      const camDist = 8.4;
+      const desiredCam = new THREE.Vector3(
+        this._exploreLook.x + Math.sin(this.exploreYaw) * Math.cos(this.explorePitch) * camDist,
+        this._exploreLook.y + Math.sin(this.explorePitch) * camDist,
+        this._exploreLook.z + Math.cos(this.exploreYaw) * Math.cos(this.explorePitch) * camDist
+      );
+      this._exploreCamPos.lerp(desiredCam, Math.min(1, dt * 12));
+
+      camera.position.copy(this._exploreCamPos);
+      camera.lookAt(this._exploreLook);
+      this.camTarget.copy(this._exploreLook);
+      return;
+    }
+
+    // Movimento fluido del segnaposto giocatore verso l'isola selezionata (modalità panoramica)
     const targetNode = this.nodes[this.selectedIndex];
     if (targetNode) {
       const dest = targetNode.islandPos;
@@ -548,7 +766,6 @@ export class WorldMap {
       );
       this.pawn.rotation.y += dt * 1.8;
 
-      // Camera centrata sull'isola selezionata con vista panoramica sui mondi vicini
       const desiredTarget = new THREE.Vector3(
         this.pawnPos.x * 0.72,
         targetNode.group.position.y + 1.4,

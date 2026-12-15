@@ -60,6 +60,8 @@ export class Game {
     this.levels = levels;
     this.state = 'MENU'; // MENU | PLAYING | PAUSED | VICTORY
     this.menuView = 'WORLDS'; // WORLDS | LEVELS | SKINS
+    this.mapExploreMode = false;
+    this._savedMapPlayerPos = null;
     this.selectedWorldIndex = 0;
     this.selectedStageOffset = 0;
     this.activeSkinCategory = 'character';
@@ -300,7 +302,6 @@ export class Game {
 
     const catKey = this._getGhostCategoryKey(levelIndex, mutator);
 
-    // Sovrascrive (eliminando il precedente) il replay migliore per questa categoria
     delete this.savedGhosts[catKey];
     this.savedGhosts[catKey] = {
       v: 1,
@@ -520,6 +521,9 @@ export class Game {
       dashFill: document.getElementById('hud-dash-fill'),
       toast: document.getElementById('toast'),
       menu: document.getElementById('menu-overlay'),
+      menuHint: document.getElementById('menu-hint'),
+      btnToggleMapExplore: document.getElementById('btn-toggle-map-explore'),
+      mapExploreState: document.getElementById('map-explore-state'),
       btnPlay: document.getElementById('btn-play'),
       btnOpenSkins: document.getElementById('btn-open-skins'),
       levelGrid: document.getElementById('level-grid'),
@@ -546,15 +550,19 @@ export class Game {
       victoryGems: document.getElementById('victory-gems'),
       btnToggleAudio: document.getElementById('btn-toggle-audio'),
       skinsTotalGems: document.getElementById('skins-total-gems'),
-      skinsNextMilestone: document.getElementById('skins-next-milestone'),
+      skinsNextMilestone: document.getElementById('skins-next-milestone')
     };
 
-    // Rende l'overlay del menu trasparente ai click per interagire con la mappa 3D
     if (this.ui.menu) {
       this.ui.menu.style.background = 'transparent';
       this.ui.menu.style.backdropFilter = 'none';
       this.ui.menu.style.pointerEvents = 'none';
     }
+
+    this.ui.btnToggleMapExplore?.addEventListener('click', () => {
+      this.audio.init();
+      this.toggleMapExplore();
+    });
 
     // Genera bottoni rapidi per i mondi (sincronizzati con le isole 3D)
     if (this.ui.levelGrid) {
@@ -566,6 +574,15 @@ export class Game {
         btn.innerHTML = `<span class="num">${num}</span><span class="name">${world.name}</span>`;
         btn.addEventListener('click', () => {
           this.audio.init();
+          if (this.mapExploreMode) {
+            this.worldMap.selectNode(idx, true);
+            const node = this.worldMap.nodes[idx];
+            if (node) {
+              this.player.setSpawn(new THREE.Vector3(node.group.position.x, node.group.position.y + 0.65, node.group.position.z + 1.45));
+              this.player.respawn(this.particles, null, false, false);
+            }
+            return;
+          }
           if (this.worldMap.selectedIndex === idx) {
             if (world.isInfiniteTower) {
               this.worldMap.launchSelected();
@@ -626,7 +643,6 @@ export class Game {
       this._launchSelectedLevel();
     });
 
-    // Cliccando sullo sfondo scuro attorno al pannello dei livelli si torna ai mondi
     this.ui.levelSelectView?.addEventListener('click', (e) => {
       if (e.target === this.ui.levelSelectView) {
         this.audio.init();
@@ -697,7 +713,6 @@ export class Game {
       this.showMenu(true);
     });
 
-    // Cliccando sul canvas in gioco si riaggancia il Pointer Lock
     this.renderer.domElement.addEventListener('click', () => {
       if (this.state === 'PLAYING' && !this.input.pointerLocked) {
         this.input.requestLock();
@@ -707,6 +722,39 @@ export class Game {
     this._syncMenuSelection(0);
     this._syncMutatorUI();
     this._syncGhostToggleUI();
+    this._syncMapExploreUI();
+  }
+
+  toggleMapExplore(forceState = null) {
+    const nextState = forceState !== null ? Boolean(forceState) : !this.mapExploreMode;
+    if (this.mapExploreMode === nextState) return;
+
+    this.mapExploreMode = nextState;
+    this.input.clearTransient();
+    this.worldMap.setExploreMode(this.mapExploreMode, this.player);
+    this._syncMapExploreUI();
+
+    if (this.mapExploreMode) {
+      this.audio.playTone?.({ type: 'triangle', freq: 520, endFreq: 840, duration: 0.14, volume: 0.1 });
+      this.showToast('ESPLORAZIONE MAPPA ATTIVA • RAGGIUNGI I PORTALI!');
+    } else {
+      this.audio.playTone?.({ type: 'sine', freq: 560, endFreq: 380, duration: 0.1, volume: 0.08 });
+    }
+  }
+
+  _syncMapExploreUI() {
+    if (this.ui.btnToggleMapExplore) {
+      this.ui.btnToggleMapExplore.classList.toggle('active', this.mapExploreMode);
+      this.ui.btnToggleMapExplore.setAttribute('aria-pressed', String(this.mapExploreMode));
+    }
+    if (this.ui.mapExploreState) {
+      this.ui.mapExploreState.textContent = this.mapExploreMode ? 'ON' : 'OFF';
+    }
+    if (this.ui.menuHint) {
+      this.ui.menuHint.textContent = this.mapExploreMode
+        ? 'WASD Muovi • SPAZIO Salto • SHIFT Dash • Trascina per ruotare • Entra nel Portale o premi Invio'
+        : "Clicca un'isola o usa ← → per scegliere • Trascina per ruotare • Invio per i livelli";
+    }
   }
 
   _syncGhostToggleUI() {
@@ -728,7 +776,6 @@ export class Game {
       btn.textContent = mut.label;
       btn.addEventListener('click', () => {
         this.audio.init();
-        // Cliccando di nuovo su un mutatore già attivo lo disattiva tornando a Standard
         const nextId = (this.activeMutator === mut.id && mut.id !== 'none') ? 'none' : mut.id;
         this._selectMutator(nextId);
       });
@@ -785,7 +832,10 @@ export class Game {
     this.ui.menu?.classList.remove('selecting-levels');
     this.ui.menu?.classList.add('selecting-skins');
 
-    // Mostra il personaggio per l'anteprima 3D live
+    if (this.mapExploreMode) {
+      this._savedMapPlayerPos = this.player.pos.clone();
+    }
+
     this.player.root.visible = true;
     this.player.dropShadow.visible = false;
     this.player.squash.set(1, 1, 1);
@@ -799,7 +849,18 @@ export class Game {
     this.ui.menu?.classList.remove('selecting-skins');
     this.particles.clear();
     if (this.state === 'MENU') {
-      this.player.root.visible = false;
+      if (this.mapExploreMode) {
+        if (this._savedMapPlayerPos) {
+          this.player.pos.copy(this._savedMapPlayerPos);
+          this.player.root.position.copy(this.player.pos);
+          this._savedMapPlayerPos = null;
+        }
+        this.player.root.visible = true;
+        this.player.dropShadow.visible = true;
+        this.input.clearTransient();
+      } else {
+        this.player.root.visible = false;
+      }
     }
     this.audio.playTone?.({ type: 'sine', freq: 520, endFreq: 390, duration: 0.09, volume: 0.08 });
   }
@@ -810,7 +871,6 @@ export class Game {
     const totalGems = this.getTotalAccountGems();
     const totalPossibleGems = this.levels.reduce((acc, l) => acc + (l.gems?.length ?? 0), 0);
 
-    // Aggiorna contatore gemme account e prossimo traguardo della categoria attiva
     if (this.ui.skinsTotalGems) {
       this.ui.skinsTotalGems.textContent = `${totalGems} / ${totalPossibleGems}`;
     }
@@ -825,7 +885,6 @@ export class Game {
       }
     }
 
-    // Aggiorna i tab con il conteggio sbloccate/totali per tipologia
     const tabs = this.ui.skinsTabs?.querySelectorAll('.skin-tab-btn');
     tabs?.forEach((t) => {
       const tabCat = SKIN_CATEGORIES.find((c) => c.key === t.dataset.category);
@@ -912,7 +971,6 @@ export class Game {
     this._saveSkins();
     this._renderSkinCategory();
 
-    // Anteprima visiva e sonora istantanea sul modello 3D
     this.player.squash.set(0.82, 1.24, 0.82);
     if (categoryKey === 'character') {
       this.audio.playTone?.({ type: 'triangle', freq: 540, endFreq: 860, duration: 0.14, volume: 0.11 });
@@ -1085,6 +1143,10 @@ export class Game {
   closeWorldLevels() {
     this.menuView = 'WORLDS';
     this.ui.menu?.classList.remove('selecting-levels');
+    this.input.clearTransient();
+    if (this.mapExploreMode) {
+      this.worldMap.portalTriggerCooldown = 1.1;
+    }
     this.audio.playTone?.({ type: 'sine', freq: 520, endFreq: 390, duration: 0.09, volume: 0.08 });
   }
 
@@ -1166,6 +1228,23 @@ export class Game {
           return;
         }
 
+        // In Esplorazione Mappa, WASD / Spazio / Shift / C controllano il personaggio
+        if (this.mapExploreMode) {
+          this.audio.init();
+          if (e.code === 'Enter' || e.code === 'KeyE') {
+            e.preventDefault();
+            const idx = this.worldMap.selectedIndex;
+            if (this.worlds[idx]?.isInfiniteTower) {
+              this.worldMap.launchSelected();
+            } else {
+              this.openWorldLevels(idx);
+            }
+          } else if (e.code === 'KeyR') {
+            this.player.respawn(this.particles, this.audio, false, false);
+          }
+          return;
+        }
+
         if (e.code === 'ArrowRight' || e.code === 'KeyD') {
           this.audio.init();
           this.worldMap.stepSelection(1);
@@ -1222,10 +1301,10 @@ export class Game {
     this.levelDeaths = 0;
     this._updateDeathsHUD();
 
-    // Nasconde la mappa 3D e mostra livello + personaggio
     this.worldMap.setVisible(false);
     this.levelManager.group.visible = true;
     this.player.root.visible = true;
+    this.player.dropShadow.visible = true;
 
     this.particles.clear();
     this.player.setMutator(this.activeMutator);
@@ -1261,6 +1340,7 @@ export class Game {
     this.worldMap.setVisible(false);
     this.levelManager.group.visible = true;
     this.player.root.visible = true;
+    this.player.dropShadow.visible = true;
 
     this.particles.clear();
     this.player.clearGhost();
@@ -1317,19 +1397,17 @@ export class Game {
   showMenu(openLevelsForCurrentWorld = false) {
     this.state = 'MENU';
     this.input.exitLock();
+    this.input.clearTransient();
     this.particles.clear();
     this.togglePauseUI(true);
 
-    // Ripristina FOV base
     this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
 
-    // Nasconde il livello attivo e mostra la mappa 3D
     this.levelManager.group.visible = false;
-    this.player.root.visible = false;
-    this.player.dropShadow.visible = false;
     if (this.player.echoRoot) this.player.echoRoot.visible = false;
     if (this.player.ghostRoot) this.player.ghostRoot.visible = false;
+
     this.worldMap.setVisible(true);
     this.worldMap.setGemProgress(
       this.getTotalAccountGems(),
@@ -1344,14 +1422,17 @@ export class Game {
     if (openLevelsForCurrentWorld && currentWorldIdx >= 0) {
       this.worldMap.selectNode(currentWorldIdx, false);
       this._syncMenuSelection(currentWorldIdx);
+      this.worldMap.setExploreMode(this.mapExploreMode, this.player);
       const stageOffset = currentLvlIdx - this.worlds[currentWorldIdx].startLevelIndex;
       this.openWorldLevels(currentWorldIdx, stageOffset);
     } else {
       this.menuView = 'WORLDS';
       this.ui.menu?.classList.remove('selecting-levels', 'selecting-skins');
       this._syncMenuSelection(this.worldMap.selectedIndex);
+      this.worldMap.setExploreMode(this.mapExploreMode, this.player);
     }
 
+    this._syncMapExploreUI();
     this.ui.hud?.classList.remove('visible');
     this.ui.pause?.classList.remove('active');
     this.ui.victory?.classList.remove('active');
@@ -1444,7 +1525,6 @@ export class Game {
     this.camYaw -= dx * sensitivity;
     this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * sensitivity, -0.35, 1.18);
 
-    // FOV dinamico durante Dash e scie ad alta velocità (Anelli Solari / Portali)
     const hSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);
     let targetFov = this.baseFov;
     if (this.player.dashTimer > 0) {
@@ -1574,7 +1654,6 @@ export class Game {
       );
 
       if (!this.levelManager.isInfiniteTower) {
-        // Campionamento della run corrente e aggiornamento dello Spettro Dorato
         this._sampleGhostFrame(false);
         this.player.updateGhost(dt, this.levelTime, this.particles);
 
@@ -1651,12 +1730,28 @@ export class Game {
       this.ui.dashFill.style.width = `${Math.round(dashRatio * 100)}%`;
       this.ui.dashFill.classList.toggle('charging', dashRatio < 1);
     } else if (this.state === 'MENU') {
-      this.worldMap.update(dt, this.camera);
+      if (this.mapExploreMode && this.menuView === 'WORLDS') {
+        this.player.update(
+          dt,
+          this.input,
+          this.worldMap.getExploreCameraYaw(),
+          this.worldMap.exploreWorld,
+          this.particles,
+          this.audio,
+          () => {}
+        );
+      }
+
+      this.worldMap.update(dt, this.camera, this.player);
+
       if (this.menuView === 'SKINS') {
         this._updateSkinPreview(dt);
       }
+
       this.particles.update(dt);
-      this._updateSunShadowTracking(this.worldMap.camTarget);
+      this._updateSunShadowTracking(
+        this.mapExploreMode && this.menuView === 'WORLDS' ? this.player.pos : this.worldMap.camTarget
+      );
     } else {
       this.levelManager.update(dt * 0.65);
       this.particles.update(dt);
