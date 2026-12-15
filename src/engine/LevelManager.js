@@ -2603,18 +2603,23 @@ export class LevelManager {
     bodyGroup.position.y = 2.5;
     root.add(bodyGroup);
 
+    const accentColor = cfg.accentColor ?? 0xffd166;
+    const eyeColor = cfg.eyeColor ?? 0xff3b5c;
+    const beamColor = cfg.beamColor ?? 0xff4e6a;
+
     const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xffd166,
-      emissive: 0xd97706,
+      color: accentColor,
+      emissive: cfg.accentColor ? 0x0284c7 : 0xd97706,
       emissiveIntensity: 0.45,
       metalness: 0.78,
       roughness: 0.22
     });
     const eyeMat = new THREE.MeshStandardMaterial({
-      color: 0xff3b5c,
-      emissive: 0xff1f4b,
+      color: eyeColor,
+      emissive: eyeColor,
       emissiveIntensity: 2.0
     });
+
 
     // Torso monolitico
     const torso = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.6, 3.4), stoneMat);
@@ -2696,7 +2701,7 @@ export class LevelManager {
     const beamY = cfg.beamY ?? 1.65;
     const beams = [];
     const bossBeamMat = new THREE.MeshStandardMaterial({
-      color: 0xff4e6a,
+      color: beamColor,
       emissive: 0xff1f4b,
       emissiveIntensity: 2.0,
       roughness: 0.2
@@ -2726,6 +2731,8 @@ export class LevelManager {
 
     this.bossState = {
       name: cfg.name ?? 'Guardiano del Mondo',
+      defeatToast: cfg.defeatToast ?? null,
+      arenaSpots: cfg.arenaSpots ?? null,
       maxHp: cfg.maxHp ?? 3,
       hp: cfg.maxHp ?? 3,
       phase: 1,
@@ -2749,7 +2756,7 @@ export class LevelManager {
       beamReverseTimer: 0,
       attackCycleDuration: cfg.attackCycleDuration ?? 5.5,
       parkourDuration: cfg.parkourDuration ?? 15.0,
-      stateTimer: 2.8, // Primo mini-parkour arriva poco dopo l'inizio
+      stateTimer: 2.8,
       columnTimer: 1.6,
       hurtAnim: 0,
       hitCooldown: 0,
@@ -2792,6 +2799,19 @@ export class LevelManager {
       roughness: 0.25
     });
 
+    const pkIceTopMat = new THREE.MeshStandardMaterial({
+      color: 0xa8f1ff,
+      emissive: 0x186480,
+      emissiveIntensity: 0.28,
+      roughness: 0.08,
+      metalness: 0.25
+    });
+    const pkSnowTopMat = new THREE.MeshStandardMaterial({
+      color: 0xf7fbff,
+      roughness: 0.96,
+      metalness: 0.0
+    });
+
     const tempSolids = [];
     (template.platforms ?? []).forEach((p) => {
       const [w, h, d] = p.size;
@@ -2806,8 +2826,17 @@ export class LevelManager {
       base.receiveShadow = true;
       platGroup.add(base);
 
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.22, d + 0.14), pkTrimMat);
-      cap.position.y = h / 2 - 0.09;
+      const surface = this.activeMutator === 'ice' ? 'ice' : (p.surface || 'normal');
+      const capHeight = surface === 'snow' ? 0.34 : 0.22;
+      const capMat =
+        surface === 'ice'
+          ? pkIceTopMat
+          : surface === 'snow'
+            ? pkSnowTopMat
+            : pkTrimMat;
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, capHeight, d + 0.14), capMat);
+      cap.position.y = h / 2 - capHeight / 2 + 0.02;
       platGroup.add(cap);
 
       pkGroup.add(platGroup);
@@ -2817,7 +2846,7 @@ export class LevelManager {
         basePos: new THREE.Vector3(x, centerY, z),
         size: new THREE.Vector3(w, h, d),
         move: p.move || null,
-        surface: this.activeMutator === 'ice' ? 'ice' : 'normal',
+        surface,
         isBossTemp: true,
         delta: new THREE.Vector3(),
         box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
@@ -2827,7 +2856,7 @@ export class LevelManager {
       tempSolids.push(solidObj);
 
       if (particles) {
-        particles.spawnRing(new THREE.Vector3(x, topY + 0.1, z), 0xffd166, 0.5, 2.8, 0.45);
+        particles.spawnRing(new THREE.Vector3(x, topY + 0.1, z), 0x38e8ff, 0.5, 2.8, 0.45);
       }
     });
 
@@ -2956,7 +2985,7 @@ export class LevelManager {
   }
 
   _spawnBossJudgmentColumn(player) {
-    const arenaSpots = [
+    const arenaSpots = this.bossState?.arenaSpots || [
       [0, 0, 4.5],
       [-10.5, 0.5, -2.5],
       [-11.5, 1.0, -14.5],
@@ -3064,10 +3093,10 @@ export class LevelManager {
       outerBeam,
       radius,
       height,
-      interval: 2.35,
-      warning: 1.35,
-      duration: 0.85,
-      phase: -this.time + 0.05,
+      interval: 2.8,
+      warning: 1.55,
+      duration: 0.65,
+      phase: -this.time + 0.15,
       continuous: false,
       move: null,
       isActive: false,
@@ -3268,7 +3297,7 @@ export class LevelManager {
           bm.pivot.visible = false;
         });
         audio?.playBossDefeat?.();
-        this._showBossToast('COLOSSO DELLE ROVINE SOLARI SCONFITTO!');
+        this._showBossToast(b.defeatToast || `${b.name.toUpperCase()} SCONFITTO!`);
       } else {
         b.phase = b.maxHp - b.hp + 1;
         b.stateTimer = Math.max(3.6, b.attackCycleDuration - (b.phase - 1) * 0.7);
