@@ -9,11 +9,9 @@ import { LevelManager } from './LevelManager.js';
 import { WorldMap } from './WorldMap.js';
 import {
   DEFAULT_EQUIPPED_SKINS,
-  CHARACTER_SKINS,
-  TRAIL_SKINS,
-  DOUBLE_JUMP_SKINS,
-  STOMP_SKINS,
-  getSkinById
+  SKIN_CATEGORIES,
+  getSkinById,
+  isSkinUnlocked
 } from './Skins.js';
 
 const STORAGE_KEY = 'aetheria_level_progress_v1';
@@ -23,13 +21,6 @@ const GHOST_ENABLED_KEY = 'aetheria_ghost_enabled_v1';
 
 const GHOST_SAMPLE_INTERVAL = 0.05; // 20 Hz -> fluido e leggerissimo nello storage
 const GHOST_MAX_FRAMES = 12000; // Limite di sicurezza (10 minuti)
-
-const SKIN_CATEGORIES = [
-  { key: 'character', label: 'Personaggio', list: CHARACTER_SKINS },
-  { key: 'trail', label: 'Scia', list: TRAIL_SKINS },
-  { key: 'doubleJump', label: 'Doppio Salto', list: DOUBLE_JUMP_SKINS },
-  { key: 'stomp', label: 'Schianto', list: STOMP_SKINS }
-];
 
 const MUTATORS = {
   none: {
@@ -142,9 +133,23 @@ export class Game {
         this._syncMenuSelection(worldIdx);
         if (launch) {
           this.audio.init();
-          this.openWorldLevels(worldIdx);
+          if (this.worlds[worldIdx]?.isInfiniteTower) {
+            this.startInfiniteTower();
+          } else {
+            this.openWorldLevels(worldIdx);
+          }
         } else {
           this.audio.playTone({ type: 'sine', freq: 520, endFreq: 680, duration: 0.08, volume: 0.08 });
+        }
+      },
+      {
+        getGemProgress: () => ({
+          collected: this.getTotalAccountGems(),
+          total: this.levels.reduce((acc, l) => acc + (l.gems?.length ?? 0), 0)
+        }),
+        onLockedClick: (collected, total) => {
+          this.audio.playTone?.({ type: 'sawtooth', freq: 210, endFreq: 150, duration: 0.14, volume: 0.08 });
+          this.showToast(`🔒 RACCOGLI TUTTE LE GEMME PER APRIRE LA TORRE (${collected}/${total})`);
         }
       }
     );
@@ -181,17 +186,62 @@ export class Game {
     }
   }
 
+  getTotalAccountGems() {
+    let total = 0;
+    for (let i = 0; i < this.levels.length; i++) {
+      const key = this._getLevelKey(i);
+      const entry = this.savedProgress[key];
+      if (!entry) continue;
+
+      let levelMax = entry.bestGems ?? 0;
+      if (entry.mutators && typeof entry.mutators === 'object') {
+        for (const mutData of Object.values(entry.mutators)) {
+          if (typeof mutData?.bestGems === 'number' && mutData.bestGems > levelMax) {
+            levelMax = mutData.bestGems;
+          }
+        }
+      }
+      total += levelMax;
+    }
+    return total;
+  }
+
+  _getNewlyUnlockedSkins(prevGems, newGems) {
+    const unlocked = [];
+    for (const cat of SKIN_CATEGORIES) {
+      for (const skin of cat.list) {
+        const req = skin.unlockGems ?? 0;
+        if (req > prevGems && req <= newGems) {
+          unlocked.push({ category: cat.label, skin });
+        }
+      }
+    }
+    return unlocked;
+  }
+
   _loadSkins() {
+    const totalGems = this.getTotalAccountGems();
+    let parsed = {};
     try {
       const raw = localStorage.getItem(SKINS_STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_EQUIPPED_SKINS };
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object'
-        ? { ...DEFAULT_EQUIPPED_SKINS, ...parsed }
-        : { ...DEFAULT_EQUIPPED_SKINS };
+      if (raw) {
+        const data = JSON.parse(raw);
+        if (data && typeof data === 'object') parsed = data;
+      }
     } catch {
-      return { ...DEFAULT_EQUIPPED_SKINS };
+      parsed = {};
     }
+
+    const validated = { ...DEFAULT_EQUIPPED_SKINS };
+    for (const cat of SKIN_CATEGORIES) {
+      const candidateId = parsed[cat.key];
+      if (!candidateId) continue;
+      const skinObj = cat.list.find((s) => s.id === candidateId);
+      if (skinObj && isSkinUnlocked(skinObj, totalGems)) {
+        validated[cat.key] = skinObj.id;
+      }
+    }
+    return validated;
   }
 
   _saveSkins() {
@@ -494,7 +544,9 @@ export class Game {
       victory: document.getElementById('victory-overlay'),
       victoryTime: document.getElementById('victory-time'),
       victoryGems: document.getElementById('victory-gems'),
-      btnToggleAudio: document.getElementById('btn-toggle-audio')
+      btnToggleAudio: document.getElementById('btn-toggle-audio'),
+      skinsTotalGems: document.getElementById('skins-total-gems'),
+      skinsNextMilestone: document.getElementById('skins-next-milestone'),
     };
 
     // Rende l'overlay del menu trasparente ai click per interagire con la mappa 3D
@@ -515,7 +567,11 @@ export class Game {
         btn.addEventListener('click', () => {
           this.audio.init();
           if (this.worldMap.selectedIndex === idx) {
-            this.openWorldLevels(idx);
+            if (world.isInfiniteTower) {
+              this.worldMap.launchSelected();
+            } else {
+              this.openWorldLevels(idx);
+            }
           } else {
             this.worldMap.selectNode(idx, true);
           }
@@ -528,7 +584,12 @@ export class Game {
       this.ui.btnPlay.style.pointerEvents = 'auto';
       this.ui.btnPlay.addEventListener('click', () => {
         this.audio.init();
-        this.openWorldLevels(this.worldMap.selectedIndex);
+        const idx = this.worldMap.selectedIndex;
+        if (this.worlds[idx]?.isInfiniteTower) {
+          this.worldMap.launchSelected();
+        } else {
+          this.openWorldLevels(idx);
+        }
       });
     }
 
@@ -578,6 +639,10 @@ export class Game {
     });
 
     document.getElementById('btn-restart-level')?.addEventListener('click', () => {
+      if (this.levelManager.isInfiniteTower) {
+        this.startInfiniteTower();
+        return;
+      }
       this.particles.clear();
       this.levelTime = 0;
       this.levelDeaths = 0;
@@ -742,30 +807,69 @@ export class Game {
   _renderSkinCategory() {
     const cat = SKIN_CATEGORIES.find((c) => c.key === this.activeSkinCategory) || SKIN_CATEGORIES[0];
     const currentId = this.equippedSkins[cat.key];
+    const totalGems = this.getTotalAccountGems();
+    const totalPossibleGems = this.levels.reduce((acc, l) => acc + (l.gems?.length ?? 0), 0);
 
+    // Aggiorna contatore gemme account e prossimo traguardo della categoria attiva
+    if (this.ui.skinsTotalGems) {
+      this.ui.skinsTotalGems.textContent = `${totalGems} / ${totalPossibleGems}`;
+    }
+
+    if (this.ui.skinsNextMilestone) {
+      const nextLocked = cat.list.find((s) => !isSkinUnlocked(s, totalGems));
+      if (nextLocked) {
+        const missing = nextLocked.unlockGems - totalGems;
+        this.ui.skinsNextMilestone.textContent = `Prossimo sblocco: ${nextLocked.unlockGems} ◆ (-${missing})`;
+      } else {
+        this.ui.skinsNextMilestone.textContent = 'Tutte sbloccate! ✓';
+      }
+    }
+
+    // Aggiorna i tab con il conteggio sbloccate/totali per tipologia
     const tabs = this.ui.skinsTabs?.querySelectorAll('.skin-tab-btn');
     tabs?.forEach((t) => {
+      const tabCat = SKIN_CATEGORIES.find((c) => c.key === t.dataset.category);
+      if (tabCat) {
+        const unlockedCount = tabCat.list.filter((s) => isSkinUnlocked(s, totalGems)).length;
+        t.textContent = `${tabCat.label} (${unlockedCount}/${tabCat.list.length})`;
+      }
       t.classList.toggle('active', t.dataset.category === cat.key);
     });
 
     if (this.ui.skinsGrid) {
       this.ui.skinsGrid.innerHTML = '';
       cat.list.forEach((skin) => {
-        const isEquipped = skin.id === currentId;
+        const unlocked = isSkinUnlocked(skin, totalGems);
+        const isEquipped = unlocked && skin.id === currentId;
+        const reqGems = skin.unlockGems ?? 0;
+        const progressPct = reqGems > 0 ? Math.min(100, Math.round((totalGems / reqGems) * 100)) : 100;
+
         const card = document.createElement('button');
         card.className = 'skin-card';
         if (isEquipped) card.classList.add('equipped');
+        if (!unlocked) card.classList.add('locked');
 
         card.innerHTML = `
-          <div class="skin-swatch" style="background: ${skin.previewGradient};"></div>
+          <div class="skin-swatch" style="background: ${skin.previewGradient};">
+            ${!unlocked ? '<span class="skin-lock-icon">🔒</span>' : ''}
+          </div>
           <div class="skin-card-info">
             <span class="skin-card-name">${skin.name}</span>
-            <span class="skin-card-status">${isEquipped ? 'EQUIPAGGIATA' : 'SELEZIONA'}</span>
+            ${
+              unlocked
+                ? `<span class="skin-card-status">${isEquipped ? 'EQUIPAGGIATA' : 'SELEZIONA'}</span>`
+                : `<span class="skin-card-status locked-req">🔒 SBLOCCA A ${reqGems} ◆ (${Math.min(totalGems, reqGems)}/${reqGems})</span>
+                   <div class="skin-progress-track"><div class="skin-progress-fill" style="width: ${progressPct}%;"></div></div>`
+            }
           </div>
         `;
 
         card.addEventListener('click', () => {
           this.audio.init();
+          if (!unlocked) {
+            this._handleLockedSkinClick(skin, totalGems, card);
+            return;
+          }
           this._equipSkin(cat.key, skin.id);
         });
 
@@ -778,7 +882,31 @@ export class Game {
     if (this.ui.skinActiveDesc) this.ui.skinActiveDesc.textContent = activeSkin.desc;
   }
 
+  _handleLockedSkinClick(skin, totalGems, cardEl) {
+    const missing = Math.max(0, (skin.unlockGems ?? 0) - totalGems);
+    this.audio.playTone?.({ type: 'sawtooth', freq: 210, endFreq: 150, duration: 0.14, volume: 0.08 });
+
+    if (cardEl) {
+      cardEl.classList.remove('shake');
+      void cardEl.offsetWidth;
+      cardEl.classList.add('shake');
+    }
+
+    if (this.ui.skinActiveTitle) {
+      this.ui.skinActiveTitle.textContent = `🔒 ${skin.name}`;
+    }
+    if (this.ui.skinActiveDesc) {
+      this.ui.skinActiveDesc.textContent =
+        `${skin.desc} • Richiede ${skin.unlockGems} gemme account (te ne mancano ${missing}).`;
+    }
+    this.showToast(`SERVONO ${skin.unlockGems} GEMME ACCOUNT!`);
+  }
+
   _equipSkin(categoryKey, skinId) {
+    const cat = SKIN_CATEGORIES.find((c) => c.key === categoryKey);
+    const skin = cat?.list.find((s) => s.id === skinId);
+    if (!skin || !isSkinUnlocked(skin, this.getTotalAccountGems())) return;
+
     this.equippedSkins[categoryKey] = skinId;
     this.player.applySkins(this.equippedSkins);
     this._saveSkins();
@@ -851,7 +979,13 @@ export class Game {
     if (titleEl) titleEl.textContent = world.name;
 
     if (this.ui?.btnPlay) {
-      this.ui.btnPlay.textContent = `SCEGLI LIVELLO`;
+      if (world.isInfiniteTower) {
+        this.ui.btnPlay.textContent = this.worldMap?.isNodeLocked(idx)
+          ? '🔒 TORRE SIGILLATA'
+          : 'SCALA LA TORRE';
+      } else {
+        this.ui.btnPlay.textContent = `SCEGLI LIVELLO`;
+      }
     }
 
     if (this.ui?.levelGrid) {
@@ -987,7 +1121,7 @@ export class Game {
 
   _bindHandlers() {
     this.input.onPointerLockLost = () => {
-      if (this.state === 'PLAYING') {
+      if (this.state === 'PLAYING' && !this.levelManager.towerState?.ended) {
         this._lastLockLostTime = performance.now();
         this.pauseGame();
       }
@@ -1041,7 +1175,12 @@ export class Game {
         } else if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           this.audio.init();
-          this.openWorldLevels(this.worldMap.selectedIndex);
+          const idx = this.worldMap.selectedIndex;
+          if (this.worlds[idx]?.isInfiniteTower) {
+            this.worldMap.launchSelected();
+          } else {
+            this.openWorldLevels(idx);
+          }
         }
         return;
       }
@@ -1114,6 +1253,41 @@ export class Game {
     this.showToast(this._formatLevelBanner(levelIndex));
   }
 
+  startInfiniteTower() {
+    this.levelTime = 0;
+    this.levelDeaths = 0;
+    this.activeMutator = 'none';
+
+    this.worldMap.setVisible(false);
+    this.levelManager.group.visible = true;
+    this.player.root.visible = true;
+
+    this.particles.clear();
+    this.player.clearGhost();
+    this.player.setMutator('none');
+    this.levelManager.loadInfiniteTower(this.player, {
+      onExitToMap: () => this.showMenu(false)
+    });
+
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
+    this.camYaw = 0;
+    this.camPitch = 0.34;
+    this._snapCameraToPlayer();
+
+    this.state = 'PLAYING';
+    this.menuView = 'WORLDS';
+    this.togglePauseUI(true);
+    this.ui.menu?.classList.remove('active', 'selecting-levels', 'selecting-skins');
+    this.ui.pause?.classList.remove('active');
+    this.ui.victory?.classList.remove('active');
+    this.ui.hud?.classList.remove('visible');
+
+    this.input.clearTransient();
+    this.input.requestLock();
+    this.showToast('LA TORRE INFINITA • SCALA PIÙ IN ALTO CHE PUOI!');
+  }
+
   togglePauseUI(forceVisible = null) {
     this.pauseUiHidden = forceVisible !== null ? !forceVisible : !this.pauseUiHidden;
     this.ui.pause?.classList.toggle('ui-hidden', this.pauseUiHidden);
@@ -1157,6 +1331,10 @@ export class Game {
     if (this.player.echoRoot) this.player.echoRoot.visible = false;
     if (this.player.ghostRoot) this.player.ghostRoot.visible = false;
     this.worldMap.setVisible(true);
+    this.worldMap.setGemProgress(
+      this.getTotalAccountGems(),
+      this.levels.reduce((acc, l) => acc + (l.gems?.length ?? 0), 0)
+    );
 
     const currentLvlIdx = this.levelManager.currentIndex;
     const currentWorldIdx = this.worlds.findIndex(
@@ -1358,16 +1536,28 @@ export class Game {
     }
 
     if (this.state === 'PLAYING') {
+      if (this.levelManager.isInfiniteTower && this.levelManager.towerState?.ended) {
+        if (this.input.pointerLocked) {
+          this.input.exitLock();
+        }
+        this.renderer.render(this.scene, this.camera);
+        return;
+      }
+
       this.speedrunTime += dt;
       this.levelTime += dt;
 
       if (this.input.consumeRespawn()) {
-        this.player.respawn(this.particles, this.audio, false, true);
-        this.showToast(
-          this.activeMutator === 'hardcore'
-            ? 'SENZA CHECKPOINT: RITORNO ALL INIZIO'
-            : 'RESPAWN AL CHECKPOINT'
-        );
+        if (this.levelManager.isInfiniteTower) {
+          this.showToast('NESSUN CHECKPOINT NELLA TORRE INFINITA');
+        } else {
+          this.player.respawn(this.particles, this.audio, false, true);
+          this.showToast(
+            this.activeMutator === 'hardcore'
+              ? 'SENZA CHECKPOINT: RITORNO ALL INIZIO'
+              : 'RESPAWN AL CHECKPOINT'
+          );
+        }
       }
 
       this.levelManager.update(dt, this.particles, this.player, this.audio);
@@ -1383,62 +1573,74 @@ export class Game {
         }
       );
 
-      // Campionamento della run corrente e aggiornamento dello Spettro Dorato
-      this._sampleGhostFrame(false);
-      this.player.updateGhost(dt, this.levelTime, this.particles);
+      if (!this.levelManager.isInfiniteTower) {
+        // Campionamento della run corrente e aggiornamento dello Spettro Dorato
+        this._sampleGhostFrame(false);
+        this.player.updateGhost(dt, this.levelTime, this.particles);
 
-      this.levelManager.checkInteractables(this.player, this.particles, this.audio, {
-        onGemCollected: (count, total) => {
-          this.ui.gems.textContent = `${count} / ${total}`;
-          if (count === total) {
-            this.showToast('TUTTE LE GEMME RACCOLTE!');
+        this.levelManager.checkInteractables(this.player, this.particles, this.audio, {
+          onGemCollected: (count, total) => {
+            this.ui.gems.textContent = `${count} / ${total}`;
+            if (count === total) {
+              this.showToast('TUTTE LE GEMME RACCOLTE!');
+            }
+          },
+          onCheckpoint: () => {
+            this.showToast('CHECKPOINT ATTIVATO');
+          },
+          onLevelComplete: () => {
+            const idx = this.levelManager.currentIndex;
+            const collected = this.levelManager.collectedGems;
+            const gemsBefore = this.getTotalAccountGems();
+
+            this._sampleGhostFrame(true);
+
+            if (this.activeMutator === 'none') {
+              this.levelGemsRecord[idx] = Math.max(this.levelGemsRecord[idx], collected);
+            }
+            const { isNewBestTime } = this._saveLevelCompletion(
+              idx,
+              collected,
+              this.levelTime,
+              this.levelDeaths,
+              this.activeMutator
+            );
+
+            const gemsAfter = this.getTotalAccountGems();
+            const newlyUnlocked = this._getNewlyUnlockedSkins(gemsBefore, gemsAfter);
+
+            if (isNewBestTime || !this._hasSavedGhost(idx, this.activeMutator)) {
+              this._saveBestGhost(idx, this.activeMutator, this.levelTime, this.ghostRecordBuffer);
+            }
+
+            if (idx + 1 < this.levels.length) {
+              this.particles.clear();
+              this.levelTime = 0;
+              this.levelDeaths = 0;
+              this.player.setMutator(this.activeMutator);
+              this.levelManager.loadLevel(idx + 1, this.player, this.activeMutator);
+              this._startGhostRecording();
+              this._prepareGhostForLevel(idx + 1, this.activeMutator);
+              this.camYaw = 0;
+              this.camPitch = 0.34;
+              this._snapCameraToPlayer();
+              this._updateLevelHUD();
+
+              if (newlyUnlocked.length > 0) {
+                const label =
+                  newlyUnlocked.length === 1
+                    ? `✦ NUOVA SKIN SBLOCCATA: ${newlyUnlocked[0].skin.name.toUpperCase()}!`
+                    : `✦ ${newlyUnlocked.length} NUOVE SKIN SBLOCCATE NELL'ARMERIA!`;
+                this.showToast(label);
+              } else {
+                this.showToast(this._formatLevelBanner(idx + 1));
+              }
+            } else {
+              this.showVictory();
+            }
           }
-        },
-        onCheckpoint: () => {
-          this.showToast('CHECKPOINT ATTIVATO');
-        },
-        onLevelComplete: () => {
-          const idx = this.levelManager.currentIndex;
-          const collected = this.levelManager.collectedGems;
-
-          // Registra il fotogramma esatto di arrivo al portale
-          this._sampleGhostFrame(true);
-
-          // Salva nel localStorage completamento, gemme, best time e cadute per il mutatore attivo
-          if (this.activeMutator === 'none') {
-            this.levelGemsRecord[idx] = Math.max(this.levelGemsRecord[idx], collected);
-          }
-          const { isNewBestTime } = this._saveLevelCompletion(
-            idx,
-            collected,
-            this.levelTime,
-            this.levelDeaths,
-            this.activeMutator
-          );
-
-          // Sovrascrive il replay migliore della categoria se è un nuovo record (o se non esisteva ancora)
-          if (isNewBestTime || !this._hasSavedGhost(idx, this.activeMutator)) {
-            this._saveBestGhost(idx, this.activeMutator, this.levelTime, this.ghostRecordBuffer);
-          }
-
-          if (idx + 1 < this.levels.length) {
-            this.particles.clear();
-            this.levelTime = 0;
-            this.levelDeaths = 0;
-            this.player.setMutator(this.activeMutator);
-            this.levelManager.loadLevel(idx + 1, this.player, this.activeMutator);
-            this._startGhostRecording();
-            this._prepareGhostForLevel(idx + 1, this.activeMutator);
-            this.camYaw = 0;
-            this.camPitch = 0.34;
-            this._snapCameraToPlayer();
-            this._updateLevelHUD();
-            this.showToast(this._formatLevelBanner(idx + 1));
-          } else {
-            this.showVictory();
-          }
-        }
-      });
+        });
+      }
 
       this.particles.update(dt);
       this._updateCamera(dt);

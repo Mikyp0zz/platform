@@ -1,5 +1,15 @@
 import * as THREE from 'three';
 
+import {
+  TowerGenerator,
+  TOWER_THEME,
+  getTowerRecord,
+  recordTowerRun,
+  updateTowerHud,
+  hideTowerOverlays,
+  showTowerGameOver
+} from './TowerGenerator.js';
+
 const DEFAULT_THEME = {
   skyTop: 0x3b7dd8,
   skyBottom: 0xffd59e,
@@ -52,6 +62,9 @@ export class LevelManager {
     this.checkpoints = [];
     this.decorations = [];
     this.portal = null;
+    this.isInfiniteTower = false;
+    this.towerState = null;
+    this.stageGates = [];
     this.bossState = null;
     this.bossSkySeals = [];
     this.bossShockwaves = [];
@@ -3748,6 +3761,10 @@ export class LevelManager {
       this.portal.vortex.scale.setScalar(pulse);
     }
 
+    if (this.isInfiniteTower && this.towerState && !this.towerState.ended) {
+      this._updateInfiniteTower(dt, particles, player, audio);
+    }
+
     // 7. Scenografia & Easter Egg
     for (let i = 0; i < this.decorations.length; i++) {
       const d = this.decorations[i];
@@ -4937,6 +4954,494 @@ export class LevelManager {
     }
   }
 
+  loadInfiniteTower(player, options = {}) {
+    this._clear();
+    this.time = 0;
+    this.isInfiniteTower = true;
+    this.activeMutator = 'none';
+    this.currentWorld = 6;
+
+    const t = TOWER_THEME;
+    this.skyMat.uniforms.topColor.value.setHex(t.skyTop);
+    this.skyMat.uniforms.bottomColor.value.setHex(t.skyBottom);
+    this.scene.fog = new THREE.FogExp2(t.fogColor, t.fogDensity);
+    this.sunLight.color.setHex(t.sunColor);
+    this.hemiLight.color.setHex(t.hemiSky);
+    this.hemiLight.groundColor.setHex(t.hemiGround);
+
+    const generator = new TowerGenerator(11.5);
+    const record = getTowerRecord();
+
+    this.towerState = {
+      generator,
+      currentStage: 1,      // Stage corrente (N)
+      stagesCleared: 0,
+      elapsedTime: 0,
+      recordMaxStage: record.maxStage,
+      ended: false,
+      chunks: new Map(),    // stageIndex -> { minY, exit, meshes: [] }
+      onExitToMap: options.onExitToMap || null
+    };
+
+    // Piattaforma base (Stage 0 = N - 1 iniziale)
+    const startPos = [0, 0, 11.5];
+    const baseChunk = { minY: -2, exit: { x: 0, y: 0, z: 11.5, angle: 0 }, meshes: [] };
+    this._spawnTowerPlatform(
+      { pos: startPos, size: [6.5, 1.6, 6.5] },
+      0,
+      baseChunk.meshes
+    );
+    this._spawnTowerCoreColumn(-14, 18, 0, baseChunk.meshes);
+    this.towerState.chunks.set(0, baseChunk);
+
+    // Finestra scorrevole iniziale: genera N=1, N+1=2, N+2=3 (4 stage attivi: 0, 1, 2, 3)
+    this._buildTowerChunkStage(1);
+    this._buildTowerChunkStage(2);
+    this._buildTowerChunkStage(3);
+
+    this.killY = baseChunk.minY - 6;
+
+    // Posiziona il giocatore (nessun checkpoint attivo)
+    const spawnVec = new THREE.Vector3(0, 0.25, 11.5);
+    player.setSpawn(spawnVec);
+    player.respawn(null, null, false);
+    player.facingYaw = Math.PI * 0.5;
+
+    updateTowerHud(0, this.towerState.recordMaxStage, 0);
+  }
+
+  _buildTowerChunkStage(stageNum) {
+    const ts = this.towerState;
+    if (!ts || ts.chunks.has(stageNum)) return;
+
+    const prevChunk = ts.chunks.get(stageNum - 1);
+    const entry = prevChunk?.exit || { x: 0, y: 0, z: 11.5, angle: 0 };
+    const data = ts.generator.generateChunk(stageNum, entry);
+    const stageMeshes = [];
+
+    // Colonna centrale della torre per dare riferimento verticale costante
+    this._spawnTowerCoreColumn(data.startY, data.exit.y + 4, stageNum, stageMeshes);
+
+    data.platforms.forEach((p) => this._spawnTowerPlatform(p, stageNum, stageMeshes));
+    data.jumpPads.forEach((jp) => this._spawnTowerJumpPad(jp, stageNum, stageMeshes));
+    data.hazards.forEach((hz) => this._spawnTowerHazard(hz, stageNum, stageMeshes));
+
+    data.eclipsePlatforms.forEach((ep) => {
+      this._addEclipsePlatform(ep, false);
+      const lastSolid = this.solids[this.solids.length - 1];
+      if (lastSolid) {
+        lastSolid.towerStage = stageNum;
+        stageMeshes.push(lastSolid.mesh);
+      }
+    });
+
+    data.twilightBeams.forEach((tb) => {
+      this._addTwilightBeam(tb, false);
+      const lastBeam = this.twilightBeams[this.twilightBeams.length - 1];
+      if (lastBeam) {
+        lastBeam.towerStage = stageNum;
+        stageMeshes.push(lastBeam.mesh);
+      }
+    });
+
+    data.shadowPortals.forEach((sp, idx) => {
+      this._addShadowPortal(sp, idx, false);
+      const lastPortal = this.shadowPortals[this.shadowPortals.length - 1];
+      if (lastPortal) {
+        lastPortal.towerStage = stageNum;
+        stageMeshes.push(lastPortal.a.mesh, lastPortal.b.mesh);
+      }
+    });
+
+    data.updrafts.forEach((ud, idx) => {
+      this._addUpdraft(ud, idx, false);
+      const lastUd = this.updrafts[this.updrafts.length - 1];
+      if (lastUd) {
+        lastUd.towerStage = stageNum;
+        stageMeshes.push(lastUd.mesh);
+      }
+    });
+
+    data.solarRings.forEach((sr, idx) => {
+      this._addSolarRing(sr, idx, false);
+      const lastSr = this.solarRings[this.solarRings.length - 1];
+      if (lastSr) {
+        lastSr.towerStage = stageNum;
+        stageMeshes.push(lastSr.mesh);
+      }
+    });
+
+    // Varco di Ascesa (Portali Conta-Stage al posto dei Checkpoint)
+    this._spawnStageGate(stageNum, data.exit, stageMeshes);
+
+    ts.chunks.set(stageNum, {
+      minY: data.minY,
+      exit: data.exit,
+      meshes: stageMeshes
+    });
+  }
+
+  _destroyTowerChunkStage(stageNum) {
+    const ts = this.towerState;
+    if (!ts || !ts.chunks.has(stageNum)) return;
+
+    const chunk = ts.chunks.get(stageNum);
+    const geometries = new Set();
+    const materials = new Set();
+
+    chunk.meshes.forEach((obj) => {
+      if (!obj) return;
+      this.group.remove(obj);
+      obj.traverse((child) => {
+        if (child.geometry) geometries.add(child.geometry);
+        if (child.material) {
+          if (Array.isArray(child.material)) child.material.forEach((m) => materials.add(m));
+          else materials.add(child.material);
+        }
+      });
+    });
+
+    geometries.forEach((g) => g.dispose());
+    materials.forEach((m) => m.dispose());
+
+    this.solids = this.solids.filter((s) => s.towerStage !== stageNum);
+    this.jumpPads = this.jumpPads.filter((jp) => jp.towerStage !== stageNum);
+    this.hazards = this.hazards.filter((hz) => hz.towerStage !== stageNum);
+    this.eclipsePlatforms = this.eclipsePlatforms.filter((ep) => ep.solid.towerStage !== stageNum);
+    this.twilightBeams = this.twilightBeams.filter((tb) => tb.towerStage !== stageNum);
+    this.shadowPortals = this.shadowPortals.filter((sp) => sp.towerStage !== stageNum);
+    this.updrafts = this.updrafts.filter((ud) => ud.towerStage !== stageNum);
+    this.solarRings = this.solarRings.filter((sr) => sr.towerStage !== stageNum);
+    this.stageGates = this.stageGates.filter((sg) => sg.towerStage !== stageNum);
+
+    ts.chunks.delete(stageNum);
+  }
+
+  _spawnTowerCoreColumn(yStart, yEnd, stageNum, stageMeshes) {
+    const h = Math.max(4, yEnd - yStart);
+    const colGroup = new THREE.Group();
+    colGroup.position.set(0, yStart + h * 0.5, 0);
+
+    const core = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.2, 4.4, h, 12),
+      new THREE.MeshStandardMaterial({ color: 0x262147, roughness: 0.78, metalness: 0.15 })
+    );
+    colGroup.add(core);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(4.55, 0.12, 8, 28),
+      new THREE.MeshStandardMaterial({
+        color: 0xffd166,
+        emissive: 0xff9f1c,
+        emissiveIntensity: 0.5
+      })
+    );
+    ring.rotation.x = Math.PI / 2;
+    colGroup.add(ring);
+
+    this.group.add(colGroup);
+    stageMeshes.push(colGroup);
+  }
+
+  _spawnTowerPlatform(p, stageNum, stageMeshes) {
+    const [w, h, d] = p.size;
+    const [x, topY, z] = p.pos;
+    const centerY = topY - h / 2;
+
+    const platGroup = new THREE.Group();
+    platGroup.position.set(x, centerY, z);
+
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: p.move ? TOWER_THEME.moving : TOWER_THEME.stone,
+      roughness: 0.55,
+      metalness: 0.18
+    });
+    const capMat = new THREE.MeshStandardMaterial({
+      color: p.move ? TOWER_THEME.stone : TOWER_THEME.trim,
+      roughness: 0.35,
+      metalness: 0.45
+    });
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), baseMat);
+    base.castShadow = true;
+    base.receiveShadow = true;
+    platGroup.add(base);
+
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.22, d + 0.14), capMat);
+    cap.position.y = h / 2 - 0.09;
+    platGroup.add(cap);
+
+    this.group.add(platGroup);
+    stageMeshes.push(platGroup);
+
+    const platObj = {
+      mesh: platGroup,
+      basePos: new THREE.Vector3(x, centerY, z),
+      size: new THREE.Vector3(w, h, d),
+      move: p.move || null,
+      surface: 'normal',
+      towerStage: stageNum,
+      delta: new THREE.Vector3(),
+      box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
+    };
+    this._updateSolidBox(platObj);
+    this.solids.push(platObj);
+  }
+
+  _spawnTowerJumpPad(jp, stageNum, stageMeshes) {
+    const [x, topY, z] = jp.pos;
+    const [w, h, d] = jp.size;
+    const padGroup = new THREE.Group();
+    padGroup.position.set(x, topY - h / 2, z);
+
+    const frame = new THREE.Mesh(
+      new THREE.CylinderGeometry(w * 0.52, w * 0.58, h, 8),
+      new THREE.MeshStandardMaterial({ color: 0x1e2638, roughness: 0.4, metalness: 0.6 })
+    );
+    padGroup.add(frame);
+
+    const plate = new THREE.Mesh(
+      new THREE.CylinderGeometry(w * 0.42, w * 0.42, h * 0.45, 8),
+      new THREE.MeshStandardMaterial({
+        color: 0x38ff9c,
+        emissive: 0x10cc70,
+        emissiveIntensity: 1.4
+      })
+    );
+    plate.position.y = h * 0.38;
+    padGroup.add(plate);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(w * 0.32, 0.05, 8, 20),
+      new THREE.MeshBasicMaterial({ color: 0xaaffdd })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = h * 0.72;
+    padGroup.add(ring);
+
+    this.group.add(padGroup);
+    stageMeshes.push(padGroup);
+
+    this.jumpPads.push({
+      mesh: padGroup,
+      plate,
+      ring,
+      pos: new THREE.Vector3(x, topY, z),
+      topY,
+      power: jp.power ?? 21,
+      bounceAnim: 0,
+      towerStage: stageNum,
+      box: { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 }
+    });
+  }
+
+  _spawnTowerHazard(hz, stageNum, stageMeshes) {
+    const [x, y, z] = hz.pos;
+    const hzGroup = new THREE.Group();
+    hzGroup.position.set(x, y, z);
+
+    const hub = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.38, 1.1, 10),
+      new THREE.MeshStandardMaterial({ color: 0x261d2e, metalness: 0.7, roughness: 0.3 })
+    );
+    hub.position.y = -0.35;
+    hzGroup.add(hub);
+
+    const beamMat = new THREE.MeshStandardMaterial({
+      color: 0xff3b5c,
+      emissive: 0xff1f4b,
+      emissiveIntensity: 1.8
+    });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, hz.length, 10), beamMat);
+    beam.rotation.z = Math.PI / 2;
+    hzGroup.add(beam);
+
+    this.group.add(hzGroup);
+    stageMeshes.push(hzGroup);
+
+    this.hazards.push({
+      mesh: hzGroup,
+      center: new THREE.Vector3(x, y, z),
+      halfLength: hz.length / 2,
+      radius: 0.2,
+      speed: hz.speed,
+      angle: 0,
+      towerStage: stageNum
+    });
+  }
+
+  _spawnStageGate(stageNum, exit, stageMeshes) {
+    const gateGroup = new THREE.Group();
+    gateGroup.position.set(exit.x, exit.y, exit.z);
+    gateGroup.rotation.y = exit.angle + Math.PI * 0.5;
+
+    const outerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.55, 0.11, 10, 32),
+      new THREE.MeshStandardMaterial({
+        color: 0xffd166,
+        emissive: 0xff9f1c,
+        emissiveIntensity: 1.4,
+        metalness: 0.75,
+        roughness: 0.2
+      })
+    );
+    outerRing.position.y = 1.75;
+    gateGroup.add(outerRing);
+
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.18, 0.06, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0x38e8ff })
+    );
+    innerRing.position.y = 1.75;
+    gateGroup.add(innerRing);
+
+    // Badge numerico dello stage sopra il Varco di Ascesa
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgba(12, 16, 36, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(16, 16, 224, 96, 22);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#ffd166';
+    ctx.stroke();
+    ctx.fillStyle = '#38e8ff';
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('STAGE', 128, 52);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 42px system-ui, sans-serif';
+    ctx.fillText(String(stageNum).padStart(2, '0'), 128, 96);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    if ('colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
+    const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+    badge.position.set(0, 3.85, 0);
+    badge.scale.set(2.4, 1.2, 1);
+    gateGroup.add(badge);
+
+    this.group.add(gateGroup);
+    stageMeshes.push(gateGroup);
+
+    this.stageGates.push({
+      mesh: gateGroup,
+      outerRing,
+      innerRing,
+      pos: new THREE.Vector3(exit.x, exit.y + 1.5, exit.z),
+      stageNum,
+      towerStage: stageNum,
+      crossed: false
+    });
+  }
+
+  _updateInfiniteTower(dt, particles, player, audio) {
+    const ts = this.towerState;
+    ts.elapsedTime += dt;
+
+    // Animazione Varchi di Ascesa
+    for (let i = 0; i < this.stageGates.length; i++) {
+      const gate = this.stageGates[i];
+      gate.innerRing.rotation.z += dt * (gate.crossed ? 4.0 : 1.8);
+      gate.outerRing.rotation.z -= dt * 0.9;
+    }
+
+    if (!player) return;
+
+    updateTowerHud(ts.stagesCleared, ts.recordMaxStage, ts.elapsedTime);
+
+    const pCenter = new THREE.Vector3(player.pos.x, player.pos.y + 0.75, player.pos.z);
+
+    // Controllo attraversamento del Varco di Ascesa corrente (N)
+    for (let i = 0; i < this.stageGates.length; i++) {
+      const gate = this.stageGates[i];
+      if (gate.crossed || gate.stageNum !== ts.currentStage) continue;
+
+      if (pCenter.distanceTo(gate.pos) < 2.2) {
+        gate.crossed = true;
+        gate.innerRing.material.color.setHex(0x38ff9c);
+        ts.stagesCleared = gate.stageNum;
+        ts.currentStage = gate.stageNum + 1;
+        ts.recordMaxStage = Math.max(ts.recordMaxStage, ts.stagesCleared);
+
+        // Suono ascendente + onda particellare
+        audio?.playTone?.({
+          type: 'triangle',
+          freq: 480 + Math.min(400, ts.stagesCleared * 18),
+          endFreq: 960 + Math.min(500, ts.stagesCleared * 24),
+          duration: 0.28,
+          volume: 0.16
+        });
+        if (particles) {
+          particles.spawnRing(gate.pos, 0xffd166, 0.5, 4.4, 0.5);
+          particles.spawnBurst(gate.pos, 0x38e8ff, 22, 8.5, 0.55, 6);
+        }
+
+        // Sliding Window: genera N + 2 in cima e distrugge N - 2 in basso
+        const nextTopStage = ts.currentStage + 2;
+        const oldBottomStage = ts.currentStage - 2;
+        this._buildTowerChunkStage(nextTopStage);
+        if (oldBottomStage >= 0) {
+          this._destroyTowerChunkStage(oldBottomStage);
+        }
+
+        // Aggiorna la quota di morte istantanea sotto lo stage N - 1
+        const prevFloorChunk = ts.chunks.get(ts.currentStage - 1);
+        if (prevFloorChunk) {
+          this.killY = prevFloorChunk.minY - 6;
+        }
+
+        updateTowerHud(ts.stagesCleared, ts.recordMaxStage, ts.elapsedTime);
+        break;
+      }
+    }
+  }
+
+  triggerTowerDeath(player, particles, audio) {
+    const ts = this.towerState;
+    if (!ts || ts.ended) return;
+    ts.ended = true;
+
+    player.vel.set(0, 0, 0);
+    audio?.playHurt?.();
+    if (particles) {
+      particles.spawnBurst(
+        player.pos.clone().add(new THREE.Vector3(0, 0.75, 0)),
+        0xff4e6a,
+        26,
+        8.5,
+        0.6,
+        10
+      );
+    }
+
+    const skinName =
+      player.activeCharSkin?.name ||
+      player.equippedSkins?.character ||
+      'Esploratore Solare';
+
+    const result = recordTowerRun({
+      stages: ts.stagesCleared,
+      time: ts.elapsedTime,
+      skinName
+    });
+
+    showTowerGameOver({
+      stages: ts.stagesCleared,
+      time: ts.elapsedTime,
+      isNewRecord: result.isNewRecord,
+      leaderboard: result.leaderboard,
+      onRetry: () => {
+        this.loadInfiniteTower(player, { onExitToMap: ts.onExitToMap });
+      },
+      onExit: () => {
+        this._clear();
+        ts.onExitToMap?.();
+      }
+    });
+  } 
+
   _clear() {
     const geometries = new Set();
     const materials = new Set();
@@ -4979,6 +5484,10 @@ export class LevelManager {
     this.bossSkySeals = [];
     this.bossShockwaves = [];
     this.bossMeteors = [];
+    this.isInfiniteTower = false;
+    this.towerState = null;
+    this.stageGates = [];
+    hideTowerOverlays();
     if (this.bossHudEl) {
       this.bossHudEl.classList.remove('active');
     }

@@ -58,6 +58,8 @@ import { level5_9 } from './level5_9.js';
 import { level5_10 } from './level5_10.js';
 import { level5_11 } from './level5_11.js';
 
+import { TOWER_THEME } from '../src/engine/TowerGenerator.js';
+
 export const WORLD1_LEVELS = [
   level1,
   level1_2,
@@ -176,5 +178,13 @@ export const WORLDS = [
     startLevelIndex: W5_START,
     levelCount: WORLD5_LEVELS.length,
     theme: level5_2.theme
+  },
+  {
+    worldNumber: 6,
+    name: 'La Torre Infinita',
+    isInfiniteTower: true,
+    startLevelIndex: LEVELS.length,
+    levelCount: 0,
+    theme: TOWER_THEME
   }
 ];

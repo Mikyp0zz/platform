@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 export class WorldMap {
-  constructor(scene, sunLight, hemiLight, skyMat, domElement, items = [], onSelect) {
+  constructor(scene, sunLight, hemiLight, skyMat, domElement, items = [], onSelect, gemOptions = {}) {
     this.scene = scene;
     this.sunLight = sunLight;
     this.hemiLight = hemiLight;
@@ -22,6 +22,10 @@ export class WorldMap {
     this.hitTargets = [];
     this.pathStones = [];
     this.clouds = [];
+    this.collectedAccountGems = gemOptions.collectedGems ?? 0;
+    this.totalPossibleGems = gemOptions.totalPossibleGems ?? 165;
+    this.getGemProgress = typeof gemOptions.getGemProgress === 'function' ? gemOptions.getGemProgress : null;
+    this.onLockedClick = typeof gemOptions.onLockedClick === 'function' ? gemOptions.onLockedClick : null;
 
     // Camera e input mappa
     this.camTarget = new THREE.Vector3();
@@ -72,6 +76,30 @@ export class WorldMap {
     }
   }
 
+  setGemProgress(collected, total) {
+    this.collectedAccountGems = collected;
+    if (typeof total === 'number' && total > 0) this.totalPossibleGems = total;
+    this._refreshLabels();
+  }
+
+  _getCurrentGems() {
+    if (this.getGemProgress) {
+      const res = this.getGemProgress();
+      if (res && typeof res.collected === 'number') {
+        this.collectedAccountGems = res.collected;
+        if (typeof res.total === 'number') this.totalPossibleGems = res.total;
+      }
+    }
+    return { collected: this.collectedAccountGems, total: this.totalPossibleGems };
+  }
+
+  isNodeLocked(index) {
+    const node = this.nodes[index];
+    if (!node || !node.data?.isInfiniteTower) return false;
+    const { collected, total } = this._getCurrentGems();
+    return collected < total;
+  }
+
   selectNode(index, emit = true) {
     if (index < 0 || index >= this.nodes.length) return;
     this.selectedIndex = index;
@@ -89,6 +117,14 @@ export class WorldMap {
 
   launchSelected() {
     if (this.nodes.length === 0) return;
+    if (this.isNodeLocked(this.selectedIndex)) {
+      const { collected, total } = this._getCurrentGems();
+      this._refreshLabels();
+      if (this.onLockedClick) {
+        this.onLockedClick(collected, total);
+      }
+      return;
+    }
     if (this.onSelect) {
       this.onSelect(this.selectedIndex, true);
     }
@@ -156,7 +192,8 @@ export class WorldMap {
       const t = count > 1 ? idx / (count - 1) : 0.5;
       const x = startX + idx * spacingX;
       const z = Math.sin(t * Math.PI) * -6.5 + (idx % 2 === 0 ? 1.8 : -1.8);
-      const y = idx * 0.55;
+      const isTower = Boolean(item.isInfiniteTower);
+      const y = idx * 0.55 + (isTower ? 2.6 : 0);
 
       const nodeGroup = new THREE.Group();
       nodeGroup.position.set(x, y, z);
@@ -181,6 +218,73 @@ export class WorldMap {
       bottomCone.position.y = -2.2;
       nodeGroup.add(bottomCone);
 
+      if (isTower) {
+        // Guglia verticale monumentale che svetta sopra gli altri mondi
+        const spireMat = new THREE.MeshStandardMaterial({
+          color: 0xf8f5ec,
+          roughness: 0.35,
+          metalness: 0.25
+        });
+        const spireGoldMat = new THREE.MeshStandardMaterial({
+          color: 0xffd166,
+          emissive: 0xff9f1c,
+          emissiveIntensity: 0.65,
+          metalness: 0.8,
+          roughness: 0.2
+        });
+        const tiers = [
+          { rTop: 1.55, rBot: 2.15, h: 3.2, y: 2.1 },
+          { rTop: 1.05, rBot: 1.5, h: 3.4, y: 5.3 },
+          { rTop: 0.55, rBot: 1.0, h: 3.6, y: 8.6 },
+          { rTop: 0.05, rBot: 0.52, h: 2.8, y: 11.7 }
+        ];
+        tiers.forEach((tr, tIdx) => {
+          const seg = new THREE.Mesh(
+            new THREE.CylinderGeometry(tr.rTop, tr.rBot, tr.h, 8),
+            spireMat
+          );
+          seg.position.y = tr.y;
+          seg.castShadow = true;
+          nodeGroup.add(seg);
+
+          const band = new THREE.Mesh(
+            new THREE.TorusGeometry(tr.rBot * 1.04, 0.08, 8, 24),
+            spireGoldMat
+          );
+          band.rotation.x = Math.PI / 2;
+          band.position.y = tr.y - tr.h * 0.45 + tIdx * 0.05;
+          nodeGroup.add(band);
+        });
+      } else {
+        for (let p = 0; p < 3; p++) {
+          const ang = (p / 3) * Math.PI * 2 + idx;
+          const pillarH = 0.7 + ((idx + p) % 3) * 0.45;
+          const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.55, pillarH, 0.55), trimMat);
+          pillar.position.set(Math.cos(ang) * 2.15, 0.6 + pillarH / 2, Math.sin(ang) * 2.15);
+          pillar.castShadow = true;
+          nodeGroup.add(pillar);
+        }
+      }
+      
+      const portalMat = new THREE.MeshStandardMaterial({
+        color: accentColor,
+        emissive: accentColor,
+        emissiveIntensity: 1.1,
+        roughness: 0.25,
+        metalness: 0.6
+      });
+      const portalRing = new THREE.Mesh(
+        new THREE.TorusGeometry(1.15, 0.1, 10, 32),
+        portalMat
+      );
+
+      portalRing.position.y = isTower ? 13.8 : 1.95;
+      nodeGroup.add(portalRing);
+
+      const labelSprite = this._createLabelSprite(idx, item, idx === this.selectedIndex);
+      labelSprite.position.set(0, isTower ? 16.0 : 4.1, 0);
+      nodeGroup.add(labelSprite);
+
       // Piccoli dettagli scenografici sull'isola
       for (let p = 0; p < 3; p++) {
         const ang = (p / 3) * Math.PI * 2 + idx;
@@ -190,22 +294,6 @@ export class WorldMap {
         pillar.castShadow = true;
         nodeGroup.add(pillar);
       }
-
-      // Anello portale luminoso sul nodo
-      const ringMat = new THREE.MeshStandardMaterial({
-        color: accentColor,
-        emissive: accentColor,
-        emissiveIntensity: 1.2,
-        roughness: 0.2
-      });
-      const portalRing = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.1, 10, 28), ringMat);
-      portalRing.position.y = 1.95;
-      nodeGroup.add(portalRing);
-
-      // Etichetta 3D flottante ("MONDO 01 • Nome")
-      const labelSprite = this._createLabelSprite(idx, item.name, idx === this.selectedIndex);
-      labelSprite.position.set(0, 4.1, 0);
-      nodeGroup.add(labelSprite);
 
       // Collider invisibile leggermente più ampio per facilitare il click col mouse
       const hitMesh = new THREE.Mesh(
@@ -288,41 +376,59 @@ export class WorldMap {
     this.group.add(this.pawn);
   }
 
-  _createLabelSprite(index, title, isSelected) {
+  _createLabelSprite(index, item, isSelected) {
+    const isTower = Boolean(item?.isInfiniteTower);
+    const { collected, total } = this._getCurrentGems();
+    const locked = isTower && collected < total;
+
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 144;
+    canvas.width = 560;
+    canvas.height = 152;
     const ctx = canvas.getContext('2d');
 
-    // Sfondo pillola
-    ctx.fillStyle = isSelected ? 'rgba(14, 24, 44, 0.92)' : 'rgba(14, 24, 44, 0.72)';
+    ctx.fillStyle = locked
+      ? 'rgba(28, 12, 24, 0.92)'
+      : isSelected
+        ? 'rgba(14, 24, 44, 0.92)'
+        : 'rgba(14, 24, 44, 0.74)';
     ctx.beginPath();
-    ctx.roundRect(16, 16, 480, 112, 26);
+    ctx.roundRect(16, 16, 528, 120, 26);
     ctx.fill();
 
-    // Bordo luminoso
     ctx.lineWidth = isSelected ? 6 : 3;
-    ctx.strokeStyle = isSelected ? '#ffca4b' : 'rgba(56, 232, 255, 0.55)';
+    ctx.strokeStyle = locked
+      ? '#ff4e6a'
+      : isSelected
+        ? '#ffca4b'
+        : 'rgba(56, 232, 255, 0.55)';
     ctx.stroke();
 
-    // Testo numero mondo
     const num = String(index + 1).padStart(2, '0');
-    ctx.fillStyle = isSelected ? '#ffca4b' : '#38e8ff';
-    ctx.font = 'bold 26px system-ui, sans-serif';
+    ctx.fillStyle = locked ? '#ff7b93' : isSelected ? '#ffca4b' : '#38e8ff';
+    ctx.font = 'bold 25px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`MONDO ${num}`, 256, 56);
+    ctx.fillText(
+      locked ? `🔒 MONDO ${num} SIGILLATO` : `MONDO ${num}`,
+      280,
+      56
+    );
 
-    // Titolo livello/mondo
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 34px system-ui, sans-serif';
-    ctx.fillText(title.toUpperCase(), 256, 102);
+    ctx.font = locked ? 'bold 25px system-ui, sans-serif' : 'bold 33px system-ui, sans-serif';
+    ctx.fillText(
+      locked
+        ? `RACCOGLI TUTTE LE GEMME: ${collected} / ${total}`
+        : String(item.name || '').toUpperCase(),
+      280,
+      104
+    );
 
     const tex = new THREE.CanvasTexture(canvas);
     if ('colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
 
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
     const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(5.4, 1.52, 1);
+    sprite.scale.set(5.9, 1.6, 1);
     return sprite;
   }
 
@@ -330,7 +436,7 @@ export class WorldMap {
     this.nodes.forEach((node, idx) => {
       const selected = idx === this.selectedIndex || idx === this.hoveredIndex;
       const oldMap = node.labelSprite.material.map;
-      const fresh = this._createLabelSprite(idx, node.data.name, selected);
+      const fresh = this._createLabelSprite(idx, node.data, selected);
       node.labelSprite.material.map = fresh.material.map;
       node.labelSprite.material.needsUpdate = true;
       if (oldMap) oldMap.dispose();

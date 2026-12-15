@@ -988,7 +988,11 @@ export class Player {
 
     // 8. Controllo caduta nel vuoto
     if (this.pos.y < levelManager.killY) {
-      this.respawn(particles, audio, true, true);
+      if (levelManager.isInfiniteTower) {
+        levelManager.triggerTowerDeath(this, particles, audio);
+      } else {
+        this.respawn(particles, audio, true, true);
+      }
       triggerShake(0.25);
       return;
     }
@@ -996,7 +1000,11 @@ export class Player {
     // 9. Controllo pericoli
     if (this.dashInvulnTimer <= 0 && levelManager.checkHazards(this.pos, this.radius, this.height)) {
       particles.spawnBurst(this.pos.clone().add(new THREE.Vector3(0, 0.7, 0)), 0xff4e6a, 18, 7, 0.5, 12);
-      this.respawn(particles, audio, true, true);
+      if (levelManager.isInfiniteTower) {
+        levelManager.triggerTowerDeath(this, particles, audio);
+      } else {
+        this.respawn(particles, audio, true, true);
+      }
       triggerShake(0.32);
       return;
     }
@@ -1074,7 +1082,11 @@ export class Player {
           if (horizDist < this.radius * 1.65 && vertOverlap < this.height * 0.85) {
             particles.spawnBurst(this.pos.clone().add(new THREE.Vector3(0, 0.75, 0)), 0xff2a6d, 20, 7.5, 0.5, 10);
             particles.spawnRing(this.echoPos.clone().add(new THREE.Vector3(0, 0.2, 0)), 0xa855f7, 0.4, 2.8, 0.4);
-            this.respawn(particles, audio, true, true);
+            if (levelManager.isInfiniteTower) {
+              levelManager.triggerTowerDeath(this, particles, audio);
+            } else {
+              this.respawn(particles, audio, true, true);
+            }
             triggerShake(0.34);
             return;
           }
