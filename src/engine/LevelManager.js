@@ -25,6 +25,7 @@ export class LevelManager {
     this.scene.add(this.group);
 
     this.currentIndex = 0;
+    this.currentWorld = 1;
     this.activeMutator = 'none';
     this.killY = -12;
     this.time = 0;
@@ -52,6 +53,9 @@ export class LevelManager {
     this.decorations = [];
     this.portal = null;
     this.bossState = null;
+    this.bossSkySeals = [];
+    this.bossShockwaves = [];
+    this.bossMeteors = [];
     this.bossHudEl = null;
     this._toastTimer = null;
 
@@ -61,6 +65,33 @@ export class LevelManager {
 
   setLevels(levels) {
     this.levels = levels;
+  }
+
+  _resolveWorld(cfg) {
+    if (cfg && typeof cfg.world === 'number' && Number.isFinite(cfg.world)) {
+      return Math.max(1, Math.min(5, Math.round(cfg.world)));
+    }
+
+    const id = String(cfg?.id ?? '');
+    const multiMatch = id.match(/(?:level|world|w)-(\d+)-/i);
+    if (multiMatch) {
+      return Math.max(1, Math.min(5, parseInt(multiMatch[1], 10)));
+    }
+
+    const singleMatch = id.match(/(?:level|world|w)-?(\d+)$/i);
+    if (singleMatch) {
+      const num = parseInt(singleMatch[1], 10);
+      if (num >= 1 && num <= 5) return num;
+      return ((num - 1) % 5) + 1;
+    }
+
+    const total = Math.max(1, this.levels.length);
+    if (total > 5) {
+      const perWorld = Math.ceil(total / 5);
+      return Math.max(1, Math.min(5, Math.floor(this.currentIndex / perWorld) + 1));
+    }
+
+    return ((this.currentIndex % 5) + 1);
   }
 
   loadLevel(levelOrIndex, player, mutator = 'none') {
@@ -82,12 +113,23 @@ export class LevelManager {
       throw new Error(`Configurazione livello non trovata (${levelOrIndex})`);
     }
 
+    // 1. Identificazione del Mondo e calibrazione di Nebbia e killY
+    this.currentWorld = this._resolveWorld(cfg);
     this.killY = cfg.killY ?? -12;
 
     const t = { ...DEFAULT_THEME, ...(cfg.theme || {}) };
+    const fogScaleByWorld = {
+      1: 0.78,
+      2: 0.54, // Montagne ghiacciate distanti nitide
+      3: 0.76,
+      4: 0.78,
+      5: 0.56  // Isole celesti distanti nitide
+    };
+    const calibratedFogDensity = t.fogDensity * (fogScaleByWorld[this.currentWorld] ?? 0.75);
+
     this.skyMat.uniforms.topColor.value.setHex(t.skyTop);
     this.skyMat.uniforms.bottomColor.value.setHex(t.skyBottom);
-    this.scene.fog = new THREE.FogExp2(t.fogColor, t.fogDensity);
+    this.scene.fog = new THREE.FogExp2(t.fogColor, calibratedFogDensity);
     this.sunLight.color.setHex(t.sunColor);
     this.hemiLight.color.setHex(t.hemiSky);
     this.hemiLight.groundColor.setHex(t.hemiGround);
@@ -1078,9 +1120,12 @@ export class LevelManager {
       this._setupBoss(cfg.boss, stoneMat, trimMat);
     }
 
-    // 7. Scenografia procedurale
+    // 7. Fondali tematici 3D low-poly camminabili & calibrazione killY
     if (cfg.scenery !== false) {
-      this._buildScenery(cfg, stoneMat, trimMat);
+      const lowestBackgroundY = this._buildWorldBackground(cfg, this.currentWorld);
+      if (Number.isFinite(lowestBackgroundY)) {
+        this.killY = Math.min(this.killY, lowestBackgroundY - 14);
+      }
     }
 
     // Posizionamento giocatore
@@ -1089,6 +1134,1114 @@ export class LevelManager {
     player.setSpawn(spawnVec);
     player.respawn(null, null, false);
     player.facingYaw = Math.PI;
+  }
+
+  // ===========================================================================
+  // CALCOLO INCOMBRO MAPPA E GENERATORI TEMATICI LOW-POLY (MONDI 1–5)
+  // ===========================================================================
+
+  _computeBounds(cfg) {
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
+    let minZ = Infinity, maxZ = -Infinity;
+
+    const includeBox = (pos, size = [4, 2, 4]) => {
+      if (!pos) return;
+      const [x, y, z] = pos;
+      const hw = (size[0] ?? 4) * 0.5;
+      const h = size[1] ?? 2;
+      const hd = (size[2] ?? 4) * 0.5;
+      if (x - hw < minX) minX = x - hw;
+      if (x + hw > maxX) maxX = x + hw;
+      if (y - h < minY) minY = y - h;
+      if (y > maxY) maxY = y;
+      if (z - hd < minZ) minZ = z - hd;
+      if (z + hd > maxZ) maxZ = z + hd;
+    };
+
+    (cfg.platforms ?? []).forEach((p) => {
+      const mx = p.move?.axis === 'x' ? Math.abs(p.move.range || 0) : 0;
+      const my = p.move?.axis === 'y' ? Math.abs(p.move.range || 0) : 0;
+      const mz = p.move?.axis === 'z' ? Math.abs(p.move.range || 0) : 0;
+      const [w, h, d] = p.size ?? [4, 2, 4];
+      includeBox(p.pos, [w + mx * 2, h + my * 2, d + mz * 2]);
+    });
+
+    (cfg.lightBridges ?? []).forEach((b) => includeBox(b.pos, b.size));
+    (cfg.eclipsePlatforms ?? []).forEach((ep) => includeBox(ep.pos, ep.size));
+    (cfg.jumpPads ?? []).forEach((jp) => includeBox(jp.pos, jp.size));
+    if (cfg.spawn) includeBox(cfg.spawn, [4, 2, 4]);
+    if (cfg.portal) includeBox(cfg.portal, [5, 3, 5]);
+    if (cfg.boss?.pos) includeBox(cfg.boss.pos, [12, 10, 12]);
+
+    if (!Number.isFinite(minX)) {
+      minX = -15; maxX = 15;
+      minY = -2; maxY = 12;
+      minZ = -100; maxZ = 10;
+    }
+
+    const platTops = (cfg.platforms ?? []).map((p) => p.pos[1]).sort((a, b) => a - b);
+    const mainPlatformY = platTops.length > 0
+      ? platTops[Math.floor(platTops.length * 0.35)]
+      : Math.max(0, minY + 2);
+
+    return {
+      minX,
+      maxX,
+      minY,
+      maxY,
+      minZ,
+      maxZ,
+      centerX: (minX + maxX) * 0.5,
+      centerY: (minY + maxY) * 0.5,
+      centerZ: (minZ + maxZ) * 0.5,
+      spanX: maxX - minX,
+      spanY: maxY - minY,
+      spanZ: maxZ - minZ,
+      mainPlatformY
+    };
+  }
+
+  _createRng(seed) {
+    let s = (seed >>> 0) || 1337;
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+
+  _hashString(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  /**
+   * Genera punti distribuiti lungo l'anello esterno attorno alla bounding box giocabile
+   * a distanza orizzontale [minDist..maxDist] (45–90 unità) dal perimetro della mappa.
+   */
+  _generatePerimeterSlots(bounds, count, minDist, maxDist, rng) {
+    const halfX = Math.max(8, bounds.spanX * 0.5);
+    const halfZ = Math.max(12, bounds.spanZ * 0.5);
+    const slots = [];
+
+    for (let i = 0; i < count; i++) {
+      const t = (i + 0.15 + rng() * 0.7) / count;
+      const angle = t * Math.PI * 2;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const dist = minDist + rng() * (maxDist - minDist);
+
+      // Proiezione sul perimetro rettangolare arrotondato + offset radiale calibrato [45..90]
+      const rx = halfX + dist;
+      const rz = halfZ + dist;
+      const x = bounds.centerX + cos * rx;
+      const z = bounds.centerZ + sin * rz;
+
+      // Distanza reale dall'AABB giocabile
+      const dxBox = Math.max(0, bounds.minX - x, x - bounds.maxX);
+      const dzBox = Math.max(0, bounds.minZ - z, z - bounds.maxZ);
+      const edgeDist = Math.hypot(dxBox, dzBox);
+
+      slots.push({ x, z, angle, dist, edgeDist, index: i });
+    }
+
+    return slots;
+  }
+
+  _registerWalkableSolid({ x, topY, z, w, h, d, surface = 'normal', mesh = null }) {
+    const effectiveSurface = this.activeMutator === 'ice' ? 'ice' : surface;
+    const centerY = topY - h * 0.5;
+    const solidObj = {
+      mesh,
+      basePos: new THREE.Vector3(x, centerY, z),
+      size: new THREE.Vector3(w, h, d),
+      move: null,
+      surface: effectiveSurface,
+      delta: new THREE.Vector3(),
+      box: {
+        minX: x - w * 0.5,
+        maxX: x + w * 0.5,
+        minY: topY - h,
+        maxY: topY,
+        minZ: z - d * 0.5,
+        maxZ: z + d * 0.5
+      }
+    };
+    this.solids.push(solidObj);
+    return solidObj;
+  }
+
+  _findFarthestSlot(slots, bounds) {
+    let best = slots[0] ?? null;
+    let bestDist = -Infinity;
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
+      const d = Math.hypot(s.x - bounds.centerX, s.z - bounds.centerZ);
+      if (d > bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  _buildWorldBackground(cfg, worldId) {
+    const bounds = this._computeBounds(cfg);
+    const seed = this._hashString(`${cfg.id ?? 'lvl'}-w${worldId}`);
+    const rng = this._createRng(seed);
+    const baseRefY = Math.min(bounds.mainPlatformY, bounds.minY + 2.8);
+
+    switch (worldId) {
+      case 1:
+        return this._buildWorld1Meadow(bounds, baseRefY, rng);
+      case 2:
+        return this._buildWorld2FrozenSea(bounds, baseRefY, rng);
+      case 3:
+        return this._buildWorld3Volcanoes(bounds, baseRefY, rng);
+      case 4:
+        return this._buildWorld4SunsetVillage(bounds, baseRefY, rng);
+      case 5:
+      default:
+        return this._buildWorld5SkyIslands(bounds, baseRefY, rng);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // MONDO 1 — PRATO VERDE
+  // ---------------------------------------------------------------------------
+  _buildWorld1Meadow(bounds, baseRefY, rng) {
+    const grassBrightMat = new THREE.MeshStandardMaterial({ color: 0x5ec962, roughness: 0.85, flatShading: true });
+    const grassMidMat = new THREE.MeshStandardMaterial({ color: 0x44a853, roughness: 0.88, flatShading: true });
+    const grassDeepMat = new THREE.MeshStandardMaterial({ color: 0x2f8547, roughness: 0.9, flatShading: true });
+    const soilMat = new THREE.MeshStandardMaterial({ color: 0x7c583a, roughness: 0.94, flatShading: true });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9, flatShading: true });
+    const foliageLightMat = new THREE.MeshStandardMaterial({ color: 0x73e069, roughness: 0.8, flatShading: true });
+    const foliageDarkMat = new THREE.MeshStandardMaterial({ color: 0x359648, roughness: 0.84, flatShading: true });
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x8e96a4, roughness: 0.92, flatShading: true });
+
+    // Geometrie condivise
+    const hillCylinderGeo = new THREE.CylinderGeometry(1, 1.24, 1, 8);
+    const topDeckGeo = new THREE.BoxGeometry(1, 1, 1);
+    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.36, 2.2, 6);
+    const coneBotGeo = new THREE.ConeGeometry(1.45, 2.1, 6);
+    const coneMidGeo = new THREE.ConeGeometry(1.12, 1.85, 6);
+    const coneTopGeo = new THREE.ConeGeometry(0.78, 1.55, 6);
+    const icoCrownGeo = new THREE.IcosahedronGeometry(1.32, 0);
+    const bushGeo = new THREE.DodecahedronGeometry(0.85, 0);
+    const boulderGeo = new THREE.DodecahedronGeometry(1.05, 1);
+
+    const innerSlots = this._generatePerimeterSlots(bounds, 14, 46, 62, rng);
+    const outerSlots = this._generatePerimeterSlots(bounds, 14, 65, 90, rng);
+    const allSlots = [...innerSlots, ...outerSlots];
+    const farthestSlot = this._findFarthestSlot(outerSlots, bounds);
+
+    let lowestWalkableY = Infinity;
+
+    allSlots.forEach((slot, idx) => {
+      const isOuter = idx >= innerSlots.length;
+      const topY = baseRefY - (8.5 + rng() * 8.5); // 8.5–17 unità sotto le piattaforme principali
+      const height = (isOuter ? 16 : 12) + rng() * 6;
+      const radius = (isOuter ? 10.5 : 8.5) + rng() * 4.5;
+
+      const hillGroup = new THREE.Group();
+      hillGroup.position.set(slot.x, topY, slot.z);
+
+      // Base terrosa + gradone erboso intermedio
+      const baseTier = new THREE.Mesh(hillCylinderGeo, soilMat);
+      baseTier.scale.set(radius * 1.15, height * 0.72, radius * 1.15);
+      baseTier.position.y = -height * 0.62;
+      baseTier.receiveShadow = true;
+      hillGroup.add(baseTier);
+
+      const midTier = new THREE.Mesh(hillCylinderGeo, isOuter ? grassDeepMat : grassMidMat);
+      midTier.scale.set(radius * 0.96, height * 0.34, radius * 0.96);
+      midTier.position.y = -height * 0.19;
+      midTier.receiveShadow = true;
+      hillGroup.add(midTier);
+
+      // Terrazza erbosa superiore piatta (allineata alla AABB camminabile)
+      const deckW = radius * 1.38;
+      const deckD = radius * 1.38;
+      const deckH = 0.85;
+      const topDeck = new THREE.Mesh(topDeckGeo, grassBrightMat);
+      topDeck.scale.set(deckW, deckH, deckD);
+      topDeck.position.y = -deckH * 0.5;
+      topDeck.receiveShadow = true;
+      hillGroup.add(topDeck);
+
+      // Alberi stilizzati sul bordo della collina (lasciano libera l'area centrale per l'atterraggio)
+      const treeCount = 2 + (idx % 3);
+      for (let t = 0; t < treeCount; t++) {
+        const ang = (t / treeCount) * Math.PI * 2 + rng() * 0.7;
+        const rOff = radius * 0.54;
+        const tx = Math.cos(ang) * rOff;
+        const tz = Math.sin(ang) * rOff;
+        const scale = 0.85 + rng() * 0.65;
+
+        const tree = new THREE.Group();
+        tree.position.set(tx, 0, tz);
+        tree.scale.setScalar(scale);
+
+        const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+        trunk.position.y = 1.1;
+        trunk.castShadow = true;
+        tree.add(trunk);
+
+        if ((idx + t) % 2 === 0) {
+          // Chioma a 3 coni sovrapposti
+          const c1 = new THREE.Mesh(coneBotGeo, foliageDarkMat);
+          c1.position.y = 2.4;
+          c1.castShadow = true;
+          tree.add(c1);
+
+          const c2 = new THREE.Mesh(coneMidGeo, foliageLightMat);
+          c2.position.y = 3.45;
+          c2.castShadow = true;
+          tree.add(c2);
+
+          const c3 = new THREE.Mesh(coneTopGeo, foliageLightMat);
+          c3.position.y = 4.35;
+          tree.add(c3);
+        } else {
+          // Chioma low-poly icosaedrica
+          const crownA = new THREE.Mesh(icoCrownGeo, foliageLightMat);
+          crownA.position.y = 2.75;
+          crownA.rotation.set(rng(), rng(), 0);
+          crownA.castShadow = true;
+          tree.add(crownA);
+
+          const crownB = new THREE.Mesh(icoCrownGeo, foliageDarkMat);
+          crownB.scale.setScalar(0.68);
+          crownB.position.set(0.65, 2.35, 0.35);
+          tree.add(crownB);
+        }
+
+        hillGroup.add(tree);
+      }
+
+      // Cespugli e massi tondeggianti
+      for (let b = 0; b < 3; b++) {
+        const ang = rng() * Math.PI * 2;
+        const distR = radius * (0.45 + rng() * 0.25);
+        const bx = Math.cos(ang) * distR;
+        const bz = Math.sin(ang) * distR;
+
+        if (b % 2 === 0) {
+          const bush = new THREE.Mesh(bushGeo, foliageDarkMat);
+          bush.position.set(bx, 0.42, bz);
+          bush.scale.set(0.9 + rng() * 0.5, 0.72, 0.9 + rng() * 0.5);
+          hillGroup.add(bush);
+        } else {
+          const rock = new THREE.Mesh(boulderGeo, rockMat);
+          rock.position.set(bx, 0.45, bz);
+          rock.scale.set(0.8 + rng() * 0.5, 0.65, 0.8 + rng() * 0.4);
+          rock.rotation.set(rng() * 3, rng() * 3, 0);
+          hillGroup.add(rock);
+        }
+      }
+
+      // Easter Egg sulla collina più lontana: Bandiera dell'Esploratore
+      if (slot === farthestSlot) {
+        const flagGroup = new THREE.Group();
+        flagGroup.position.set(0, 0, 0);
+
+        const cairn = new THREE.Mesh(boulderGeo, rockMat);
+        cairn.scale.set(1.2, 0.55, 1.2);
+        cairn.position.y = 0.28;
+        flagGroup.add(cairn);
+
+        const pole = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.08, 0.1, 4.4, 6),
+          trunkMat
+        );
+        pole.position.y = 2.4;
+        flagGroup.add(pole);
+
+        const finial = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.28, 0),
+          new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0xff9f1c, emissiveIntensity: 0.9 })
+        );
+        finial.position.y = 4.72;
+        flagGroup.add(finial);
+
+        const pennant = new THREE.Mesh(
+          new THREE.ConeGeometry(0.65, 1.85, 3),
+          new THREE.MeshStandardMaterial({ color: 0xff5964, emissive: 0xd90429, emissiveIntensity: 0.35, flatShading: true })
+        );
+        pennant.rotation.z = -Math.PI / 2;
+        pennant.position.set(0.95, 4.05, 0);
+        flagGroup.add(pennant);
+
+        hillGroup.add(flagGroup);
+        this.decorations.push({ mesh: flagGroup, baseY: 0, phase: 0, amp: 0.06 });
+      }
+
+      this.group.add(hillGroup);
+
+      this._registerWalkableSolid({
+        x: slot.x,
+        topY,
+        z: slot.z,
+        w: deckW,
+        h: deckH + 1.2,
+        d: deckD,
+        surface: 'normal',
+        mesh: topDeck
+      });
+
+      if (topY < lowestWalkableY) lowestWalkableY = topY;
+    });
+
+    return lowestWalkableY;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MONDO 2 — MARE E MONTAGNE GHIACCIATE
+  // ---------------------------------------------------------------------------
+  _buildWorld2FrozenSea(bounds, baseRefY, rng) {
+    const seaMat = new THREE.MeshStandardMaterial({
+      color: 0x168aad,
+      emissive: 0x093a4a,
+      emissiveIntensity: 0.22,
+      roughness: 0.32,
+      metalness: 0.18,
+      flatShading: true
+    });
+    const iceTopMat = new THREE.MeshStandardMaterial({
+      color: 0xcaf7ff,
+      emissive: 0x1e607a,
+      emissiveIntensity: 0.16,
+      roughness: 0.12,
+      metalness: 0.2,
+      flatShading: true
+    });
+    const iceRimMat = new THREE.MeshStandardMaterial({
+      color: 0x72d6f5,
+      roughness: 0.28,
+      flatShading: true
+    });
+    const mountainBlueMat = new THREE.MeshStandardMaterial({
+      color: 0x5c8ab8,
+      roughness: 0.86,
+      flatShading: true
+    });
+    const mountainLightMat = new THREE.MeshStandardMaterial({
+      color: 0x82b4e0,
+      roughness: 0.82,
+      flatShading: true
+    });
+    const snowPeakMat = new THREE.MeshStandardMaterial({
+      color: 0xf7fbff,
+      roughness: 0.9,
+      flatShading: true
+    });
+
+    // Geometrie condivise
+    const seaGeo = new THREE.BoxGeometry(460, 2.5, 460);
+    const floeSlabGeo = new THREE.BoxGeometry(1, 1, 1);
+    const floeUnderGeo = new THREE.CylinderGeometry(1, 0.82, 1, 7);
+    const mtnConeGeo = new THREE.ConeGeometry(1, 1, 5);
+    const mtnPyramidGeo = new THREE.ConeGeometry(1, 1, 4);
+
+    // 1. Distesa marina turchese/blu a quota bassa (camminabile come lastra marina ghiacciata)
+    const seaY = baseRefY - 16.5;
+    const seaMesh = new THREE.Mesh(seaGeo, seaMat);
+    seaMesh.position.set(bounds.centerX, seaY - 1.25, bounds.centerZ);
+    seaMesh.receiveShadow = true;
+    this.group.add(seaMesh);
+
+    this._registerWalkableSolid({
+      x: bounds.centerX,
+      topY: seaY,
+      z: bounds.centerZ,
+      w: 460,
+      h: 2.5,
+      d: 460,
+      surface: 'ice',
+      mesh: seaMesh
+    });
+
+    let lowestWalkableY = seaY;
+
+    // 2. Lastre di ghiaccio galleggianti nell'anello [45..76] (tutte con superficie scivolosa 'ice')
+    const floeSlots = this._generatePerimeterSlots(bounds, 22, 46, 74, rng);
+    const farthestFloe = this._findFarthestSlot(floeSlots, bounds);
+
+    floeSlots.forEach((slot, idx) => {
+      const floeTopY = seaY + 0.75 + rng() * 0.65;
+      const w = 9.5 + rng() * 6.5;
+      const d = 9.5 + rng() * 6.5;
+      const h = 1.1;
+
+      const floeGroup = new THREE.Group();
+      floeGroup.position.set(slot.x, floeTopY, slot.z);
+
+      const under = new THREE.Mesh(floeUnderGeo, iceRimMat);
+      under.scale.set(w * 0.62, 1.5, d * 0.62);
+      under.position.y = -0.95;
+      floeGroup.add(under);
+
+      const topSlab = new THREE.Mesh(floeSlabGeo, iceTopMat);
+      topSlab.scale.set(w, h, d);
+      topSlab.position.y = -h * 0.5;
+      topSlab.receiveShadow = true;
+      floeGroup.add(topSlab);
+
+      // Cristallo glaciale decorativo sul bordo di alcune lastre
+      if (idx % 3 === 0) {
+        const shard = new THREE.Mesh(mtnPyramidGeo, iceRimMat);
+        shard.scale.set(1.1, 2.4 + rng() * 1.4, 1.1);
+        shard.position.set(w * 0.36, 1.1, d * 0.34);
+        shard.rotation.z = -0.18;
+        floeGroup.add(shard);
+      }
+
+      // Easter Egg sulla lastra più lontana: Cristallo Glaciale Antico
+      if (slot === farthestFloe) {
+        const shrine = new THREE.Group();
+        const ped = new THREE.Mesh(floeUnderGeo, iceRimMat);
+        ped.scale.set(1.6, 0.7, 1.6);
+        ped.position.y = 0.35;
+        shrine.add(ped);
+
+        const crystal = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.95, 0),
+          new THREE.MeshStandardMaterial({
+            color: 0x38e8ff,
+            emissive: 0x00b4d8,
+            emissiveIntensity: 1.6,
+            flatShading: true
+          })
+        );
+        crystal.scale.set(0.85, 1.45, 0.85);
+        crystal.position.y = 2.05;
+        shrine.add(crystal);
+
+        floeGroup.add(shrine);
+        this.decorations.push({ mesh: crystal, baseY: 2.05, phase: 0, amp: 0.32 });
+      }
+
+      this.group.add(floeGroup);
+
+      this._registerWalkableSolid({
+        x: slot.x,
+        topY: floeTopY,
+        z: slot.z,
+        w,
+        h: h + 0.8,
+        d,
+        surface: 'ice',
+        mesh: topSlab
+      });
+    });
+
+    // 3. Corona di montagne piramidali/coniche bianco-azzurre con cime innevate [68..90]
+    const mountainSlots = this._generatePerimeterSlots(bounds, 22, 68, 90, rng);
+    mountainSlots.forEach((slot, idx) => {
+      const mHeight = 26 + rng() * 24;
+      const mRadius = 13 + rng() * 9;
+      const usePyramid = idx % 2 === 0;
+      const geo = usePyramid ? mtnPyramidGeo : mtnConeGeo;
+
+      const mGroup = new THREE.Group();
+      mGroup.position.set(slot.x, seaY - 0.5, slot.z);
+      mGroup.rotation.y = rng() * Math.PI * 2;
+
+      const body = new THREE.Mesh(geo, idx % 3 === 0 ? mountainLightMat : mountainBlueMat);
+      body.scale.set(mRadius, mHeight, mRadius);
+      body.position.y = mHeight * 0.5;
+      mGroup.add(body);
+
+      // Cima innevata sovrapposta sulla parte superiore
+      const snowRatio = 0.36 + rng() * 0.1;
+      const snowCap = new THREE.Mesh(geo, snowPeakMat);
+      snowCap.scale.set(mRadius * (snowRatio + 0.03), mHeight * snowRatio, mRadius * (snowRatio + 0.03));
+      snowCap.position.y = mHeight * (1 - snowRatio * 0.5) + 0.08;
+      mGroup.add(snowCap);
+
+      this.group.add(mGroup);
+    });
+
+    return lowestWalkableY;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MONDO 3 — VULCANI
+  // ---------------------------------------------------------------------------
+  _buildWorld3Volcanoes(bounds, baseRefY, rng) {
+    const basaltDarkMat = new THREE.MeshStandardMaterial({ color: 0x241b22, roughness: 0.94, flatShading: true });
+    const basaltMidMat = new THREE.MeshStandardMaterial({ color: 0x382830, roughness: 0.9, flatShading: true });
+    const ashRockMat = new THREE.MeshStandardMaterial({ color: 0x4d363d, roughness: 0.88, flatShading: true });
+    const lavaMouthMat = new THREE.MeshStandardMaterial({
+      color: 0xff9e2c,
+      emissive: 0xff3d00,
+      emissiveIntensity: 2.1,
+      roughness: 0.25,
+      flatShading: true
+    });
+    const lavaStreamMat = new THREE.MeshStandardMaterial({
+      color: 0xff5a1f,
+      emissive: 0xe62e00,
+      emissiveIntensity: 1.75,
+      roughness: 0.3,
+      flatShading: true
+    });
+
+    // Geometrie condivise
+    const terraceCylinderGeo = new THREE.CylinderGeometry(1, 1.22, 1, 7);
+    const terraceDeckGeo = new THREE.BoxGeometry(1, 1, 1);
+    const volcanoConeGeo = new THREE.CylinderGeometry(0.24, 1.0, 1.0, 8);
+    const craterMouthGeo = new THREE.CylinderGeometry(0.22, 0.18, 0.14, 8);
+    const lavaStreamGeo = new THREE.BoxGeometry(0.09, 1.02, 0.09);
+    const rockShardGeo = new THREE.DodecahedronGeometry(1.0, 0);
+
+    let lowestWalkableY = Infinity;
+
+    // 1. Terrazze rocciose scure camminabili nell'anello [45..64]
+    const terraceSlots = this._generatePerimeterSlots(bounds, 16, 45, 64, rng);
+    const farthestTerrace = this._findFarthestSlot(terraceSlots, bounds);
+
+    terraceSlots.forEach((slot, idx) => {
+      const topY = baseRefY - (9.0 + rng() * 8.0);
+      const radius = 8.5 + rng() * 4.5;
+      const height = 14 + rng() * 5;
+      const deckW = radius * 1.36;
+      const deckD = radius * 1.36;
+      const deckH = 0.9;
+
+      const tGroup = new THREE.Group();
+      tGroup.position.set(slot.x, topY, slot.z);
+
+      const base = new THREE.Mesh(terraceCylinderGeo, basaltDarkMat);
+      base.scale.set(radius * 1.12, height, radius * 1.12);
+      base.position.y = -height * 0.5 - 0.3;
+      tGroup.add(base);
+
+      const deck = new THREE.Mesh(terraceDeckGeo, idx % 2 === 0 ? basaltMidMat : ashRockMat);
+      deck.scale.set(deckW, deckH, deckD);
+      deck.position.y = -deckH * 0.5;
+      deck.receiveShadow = true;
+      tGroup.add(deck);
+
+      // Massi vulcanici ai margini
+      for (let r = 0; r < 2; r++) {
+        const ang = rng() * Math.PI * 2;
+        const shard = new THREE.Mesh(rockShardGeo, basaltDarkMat);
+        shard.position.set(Math.cos(ang) * radius * 0.52, 0.55, Math.sin(ang) * radius * 0.52);
+        shard.scale.set(0.9 + rng() * 0.6, 1.1 + rng() * 0.7, 0.9 + rng() * 0.5);
+        shard.rotation.set(rng(), rng(), rng());
+        tGroup.add(shard);
+      }
+
+      // Easter Egg sulla terrazza vulcanica più lontana: Altare della Fiamma Primordiale
+      if (slot === farthestTerrace) {
+        const altar = new THREE.Group();
+        const plinth = new THREE.Mesh(terraceCylinderGeo, basaltDarkMat);
+        plinth.scale.set(1.5, 0.8, 1.5);
+        plinth.position.y = 0.4;
+        altar.add(plinth);
+
+        const emberCore = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.85, 0),
+          lavaMouthMat
+        );
+        emberCore.scale.set(0.9, 1.4, 0.9);
+        emberCore.position.y = 1.95;
+        altar.add(emberCore);
+
+        tGroup.add(altar);
+        this.decorations.push({ mesh: emberCore, baseY: 1.95, phase: 0.4, amp: 0.28 });
+      }
+
+      this.group.add(tGroup);
+
+      this._registerWalkableSolid({
+        x: slot.x,
+        topY,
+        z: slot.z,
+        w: deckW,
+        h: deckH + 1.0,
+        d: deckD,
+        surface: 'normal',
+        mesh: deck
+      });
+
+      if (topY < lowestWalkableY) lowestWalkableY = topY;
+    });
+
+    // 2. Coni vulcanici con bocche incandescenti e strisce di lava [62..90]
+    const volcanoSlots = this._generatePerimeterSlots(bounds, 18, 62, 90, rng);
+    volcanoSlots.forEach((slot, idx) => {
+      const vHeight = 16 + rng() * 20;
+      const vRadius = 11 + rng() * 8;
+      const baseY = baseRefY - 17;
+
+      const vGroup = new THREE.Group();
+      vGroup.position.set(slot.x, baseY, slot.z);
+      vGroup.rotation.y = rng() * Math.PI * 2;
+
+      const cone = new THREE.Mesh(volcanoConeGeo, idx % 2 === 0 ? basaltDarkMat : basaltMidMat);
+      cone.scale.set(vRadius, vHeight, vRadius);
+      cone.position.y = vHeight * 0.5;
+      vGroup.add(cone);
+
+      // Bocca craterica incandescente sulla sommità
+      const mouth = new THREE.Mesh(craterMouthGeo, lavaMouthMat);
+      mouth.scale.set(vRadius, 1, vRadius);
+      mouth.position.y = vHeight + 0.02;
+      vGroup.add(mouth);
+
+      // Strisce di lava stilizzate lungo i pendii del cono
+      const stripCount = 2 + (idx % 3);
+      const slopeLen = Math.hypot(vRadius * 0.76, vHeight);
+      const slopeTilt = Math.atan2(vRadius * 0.76, vHeight);
+
+      for (let s = 0; s < stripCount; s++) {
+        const sAng = (s / stripCount) * Math.PI * 2 + rng() * 0.5;
+        const arm = new THREE.Group();
+        arm.rotation.y = sAng;
+
+        const strip = new THREE.Mesh(lavaStreamGeo, lavaStreamMat);
+        strip.scale.set(vRadius * 0.85, slopeLen, vRadius * 0.85);
+        strip.position.set(0, vHeight * 0.5, vRadius * 0.61);
+        strip.rotation.x = -slopeTilt;
+        arm.add(strip);
+
+        vGroup.add(arm);
+      }
+
+      this.group.add(vGroup);
+    });
+
+    return lowestWalkableY;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MONDO 4 — VILLAGGIO AL TRAMONTO
+  // ---------------------------------------------------------------------------
+  _buildWorld4SunsetVillage(bounds, baseRefY, rng) {
+    const hillPurpleMat = new THREE.MeshStandardMaterial({ color: 0x5b3769, roughness: 0.88, flatShading: true });
+    const hillWarmMat = new THREE.MeshStandardMaterial({ color: 0x7d486e, roughness: 0.85, flatShading: true });
+    const pastelWalls = [
+      new THREE.MeshStandardMaterial({ color: 0xf6d6bd, roughness: 0.8, flatShading: true }),
+      new THREE.MeshStandardMaterial({ color: 0xf2b5b0, roughness: 0.8, flatShading: true }),
+      new THREE.MeshStandardMaterial({ color: 0xd8c7eb, roughness: 0.8, flatShading: true })
+    ];
+    const roofTerracottaMat = new THREE.MeshStandardMaterial({ color: 0xc85548, roughness: 0.78, flatShading: true });
+    const roofPlumMat = new THREE.MeshStandardMaterial({ color: 0x6d3b6e, roughness: 0.78, flatShading: true });
+    const windowGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xffdf6b,
+      emissive: 0xffa62b,
+      emissiveIntensity: 1.65,
+      roughness: 0.2
+    });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x6e472b, roughness: 0.86, flatShading: true });
+    const sailMat = new THREE.MeshStandardMaterial({ color: 0xfff1d6, roughness: 0.72, flatShading: true });
+
+    // Geometrie condivise
+    const hillCylinderGeo = new THREE.CylinderGeometry(1, 1.24, 1, 8);
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const prismRoofGeo = new THREE.CylinderGeometry(0.02, 0.78, 1, 4);
+    const coneRoofGeo = new THREE.ConeGeometry(0.74, 1, 6);
+    const windowGeo = new THREE.BoxGeometry(0.32, 0.38, 0.08);
+    const postGeo = new THREE.CylinderGeometry(0.14, 0.16, 1, 6);
+
+    const slots = this._generatePerimeterSlots(bounds, 22, 46, 88, rng);
+    const farthestSlot = this._findFarthestSlot(slots, bounds);
+
+    let lowestWalkableY = Infinity;
+
+    slots.forEach((slot, idx) => {
+      const topY = baseRefY - (8.5 + rng() * 8.5);
+      const radius = 9.0 + rng() * 4.5;
+      const height = 14 + rng() * 6;
+      const deckW = radius * 1.36;
+      const deckD = radius * 1.36;
+      const deckH = 0.85;
+
+      const vGroup = new THREE.Group();
+      vGroup.position.set(slot.x, topY, slot.z);
+
+      const hillBase = new THREE.Mesh(hillCylinderGeo, idx % 2 === 0 ? hillPurpleMat : hillWarmMat);
+      hillBase.scale.set(radius * 1.12, height, radius * 1.12);
+      hillBase.position.y = -height * 0.5 - 0.3;
+      vGroup.add(hillBase);
+
+      const terrace = new THREE.Mesh(boxGeo, idx % 2 === 0 ? hillWarmMat : hillPurpleMat);
+      terrace.scale.set(deckW, deckH, deckD);
+      terrace.position.y = -deckH * 0.5;
+      terrace.receiveShadow = true;
+      vGroup.add(terrace);
+
+      // Terrazza principale camminabile
+      this._registerWalkableSolid({
+        x: slot.x,
+        topY,
+        z: slot.z,
+        w: deckW,
+        h: deckH + 1.0,
+        d: deckD,
+        surface: 'normal',
+        mesh: terrace
+      });
+      if (topY < lowestWalkableY) lowestWalkableY = topY;
+
+      // Casette low-poly (cubi color pastello + tetti a prisma o cono + finestre giallo caldo)
+      const houseCount = 1 + (idx % 2);
+      for (let hIdx = 0; hIdx < houseCount; hIdx++) {
+        const hx = (hIdx === 0 ? -1 : 1) * (deckW * 0.24);
+        const hz = ((idx + hIdx) % 2 === 0 ? -1 : 1) * (deckD * 0.2);
+        const hw = 2.6 + rng() * 1.1;
+        const hh = 2.2 + rng() * 1.0;
+        const hd = 2.6 + rng() * 1.1;
+
+        const cottage = new THREE.Group();
+        cottage.position.set(hx, 0, hz);
+
+        const wallMat = pastelWalls[(idx + hIdx) % pastelWalls.length];
+        const body = new THREE.Mesh(boxGeo, wallMat);
+        body.scale.set(hw, hh, hd);
+        body.position.y = hh * 0.5;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        cottage.add(body);
+
+        const useCone = (idx + hIdx) % 2 === 1;
+        const roofH = 1.45 + rng() * 0.5;
+        const roof = new THREE.Mesh(
+          useCone ? coneRoofGeo : prismRoofGeo,
+          (idx + hIdx) % 2 === 0 ? roofTerracottaMat : roofPlumMat
+        );
+        roof.scale.set(hw * 1.14, roofH, hd * 1.14);
+        if (!useCone) roof.rotation.y = Math.PI / 4;
+        roof.position.y = hh + roofH * 0.5;
+        roof.castShadow = true;
+        cottage.add(roof);
+
+        // Finestre giallo caldo
+        const winFront = new THREE.Mesh(windowGeo, windowGlowMat);
+        winFront.position.set(0, hh * 0.55, hd * 0.5 + 0.02);
+        cottage.add(winFront);
+
+        const winSide = new THREE.Mesh(windowGeo, windowGlowMat);
+        winSide.rotation.y = Math.PI / 2;
+        winSide.position.set(hw * 0.5 + 0.02, hh * 0.55, 0);
+        cottage.add(winSide);
+
+        vGroup.add(cottage);
+
+        // Registra anche il corpo/tetto basso della casetta come piattaforma saltabile
+        this._registerWalkableSolid({
+          x: slot.x + hx,
+          topY: topY + hh,
+          z: slot.z + hz,
+          w: hw,
+          h: hh,
+          d: hd,
+          surface: 'normal',
+          mesh: body
+        });
+      }
+
+      // Piccole torri / mulini a vento (ogni 4 colline)
+      if (idx % 4 === 0) {
+        const tx = deckW * 0.25;
+        const tz = -deckD * 0.24;
+        const towerH = 4.6;
+        const tower = new THREE.Group();
+        tower.position.set(tx, 0, tz);
+
+        const shaft = new THREE.Mesh(hillCylinderGeo, pastelWalls[0]);
+        shaft.scale.set(1.15, towerH, 1.15);
+        shaft.position.y = towerH * 0.5;
+        shaft.castShadow = true;
+        tower.add(shaft);
+
+        const cap = new THREE.Mesh(coneRoofGeo, roofTerracottaMat);
+        cap.scale.set(1.75, 1.8, 1.75);
+        cap.position.y = towerH + 0.9;
+        tower.add(cap);
+
+        // Pale del mulino rotanti
+        const rotor = new THREE.Group();
+        rotor.position.set(0, towerH * 0.78, 1.15);
+        for (let b = 0; b < 4; b++) {
+          const blade = new THREE.Mesh(boxGeo, sailMat);
+          blade.scale.set(0.32, 2.2, 0.08);
+          blade.position.set(
+            Math.cos((b * Math.PI) / 2) * 1.1,
+            Math.sin((b * Math.PI) / 2) * 1.1,
+            0
+          );
+          blade.rotation.z = (b * Math.PI) / 2 + Math.PI / 2;
+          rotor.add(blade);
+        }
+        tower.add(rotor);
+        vGroup.add(tower);
+      }
+
+      // Pontili in legno sporgenti verso l'interno dell'anello (camminabili!)
+      if (idx % 3 === 1) {
+        const dirToCenter = new THREE.Vector2(bounds.centerX - slot.x, bounds.centerZ - slot.z).normalize();
+        const pierLen = 5.5;
+        const pierW = 2.6;
+        const px = dirToCenter.x * (deckW * 0.5 + pierLen * 0.42);
+        const pz = dirToCenter.y * (deckD * 0.5 + pierLen * 0.42);
+        const pierY = topY - 0.15;
+
+        const pierGroup = new THREE.Group();
+        pierGroup.position.set(px, -0.15, pz);
+
+        const deck = new THREE.Mesh(boxGeo, woodMat);
+        deck.scale.set(pierW, 0.32, pierLen);
+        deck.position.y = -0.16;
+        deck.receiveShadow = true;
+        pierGroup.add(deck);
+
+        [
+          [-pierW * 0.4, -pierLen * 0.35],
+          [pierW * 0.4, -pierLen * 0.35],
+          [-pierW * 0.4, pierLen * 0.35],
+          [pierW * 0.4, pierLen * 0.35]
+        ].forEach(([lx, lz]) => {
+          const post = new THREE.Mesh(postGeo, woodMat);
+          post.scale.set(1, 3.2, 1);
+          post.position.set(lx, -1.7, lz);
+          pierGroup.add(post);
+        });
+
+        vGroup.add(pierGroup);
+
+        this._registerWalkableSolid({
+          x: slot.x + px,
+          topY: pierY,
+          z: slot.z + pz,
+          w: pierW,
+          h: 0.4,
+          d: pierLen,
+          surface: 'normal',
+          mesh: deck
+        });
+      }
+
+      // Easter Egg sul villaggio più lontano: Lanterna del Crepuscolo
+      if (slot === farthestSlot) {
+        const shrine = new THREE.Group();
+        const base = new THREE.Mesh(boxGeo, woodMat);
+        base.scale.set(1.8, 0.4, 1.8);
+        base.position.y = 0.2;
+        shrine.add(base);
+
+        const lantern = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.75, 0),
+          windowGlowMat
+        );
+        lantern.position.y = 1.65;
+        shrine.add(lantern);
+
+        vGroup.add(shrine);
+        this.decorations.push({ mesh: lantern, baseY: 1.65, phase: 0.2, amp: 0.24 });
+      }
+
+      this.group.add(vGroup);
+    });
+
+    return lowestWalkableY;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MONDO 5 — ISOLE IN CIELO
+  // ---------------------------------------------------------------------------
+  _buildWorld5SkyIslands(bounds, baseRefY, rng) {
+    const skyRockMat = new THREE.MeshStandardMaterial({ color: 0x6b728e, roughness: 0.88, flatShading: true });
+    const skyRockDarkMat = new THREE.MeshStandardMaterial({ color: 0x4a5068, roughness: 0.9, flatShading: true });
+    const meadowTopMat = new THREE.MeshStandardMaterial({ color: 0x67c97a, roughness: 0.82, flatShading: true });
+    const marbleTopMat = new THREE.MeshStandardMaterial({ color: 0xf7f5f0, roughness: 0.45, metalness: 0.1, flatShading: true });
+    const goldTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xffd166,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.4,
+      metalness: 0.72,
+      roughness: 0.25,
+      flatShading: true
+    });
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: 0xfffdf7,
+      emissive: 0xffe8a3,
+      emissiveIntensity: 0.15,
+      roughness: 0.95,
+      flatShading: true
+    });
+
+    // Geometrie condivise
+    const invConeGeo = new THREE.ConeGeometry(1, 1, 6);
+    invConeGeo.rotateX(Math.PI);
+    const islandDeckGeo = new THREE.BoxGeometry(1, 1, 1);
+    const columnGeo = new THREE.CylinderGeometry(0.28, 0.34, 1, 8);
+    const capBlockGeo = new THREE.BoxGeometry(0.9, 0.24, 0.9);
+    const templeRoofGeo = new THREE.ConeGeometry(0.84, 1, 4);
+
+    const innerSlots = this._generatePerimeterSlots(bounds, 12, 46, 62, rng);
+    const outerSlots = this._generatePerimeterSlots(bounds, 12, 65, 90, rng);
+    const allSlots = [...innerSlots, ...outerSlots];
+    const farthestSlot = this._findFarthestSlot(outerSlots, bounds);
+
+    let lowestWalkableY = Infinity;
+
+    allSlots.forEach((slot, idx) => {
+      const isOuter = idx >= innerSlots.length;
+      const topY = baseRefY - (8.0 + rng() * 9.5); // 8–17.5 unità sotto le piattaforme principali
+      const deckW = (isOuter ? 11.5 : 9.5) + rng() * 4.5;
+      const deckD = (isOuter ? 11.5 : 9.5) + rng() * 4.5;
+      const deckH = 0.85;
+      const coneDepth = (isOuter ? 12 : 8.5) + rng() * 5;
+      const isMarble = idx % 2 === 1;
+
+      const islandGroup = new THREE.Group();
+      islandGroup.position.set(slot.x, topY, slot.z);
+
+      // Base rocciosa a cono rovesciato
+      const rockCone = new THREE.Mesh(invConeGeo, idx % 2 === 0 ? skyRockMat : skyRockDarkMat);
+      rockCone.scale.set(deckW * 0.66, coneDepth, deckD * 0.66);
+      rockCone.position.y = -deckH - coneDepth * 0.5 + 0.1;
+      islandGroup.add(rockCone);
+
+      // Sommità camminabile in prato o marmo bianco
+      const topDeck = new THREE.Mesh(islandDeckGeo, isMarble ? marbleTopMat : meadowTopMat);
+      topDeck.scale.set(deckW, deckH, deckD);
+      topDeck.position.y = -deckH * 0.5;
+      topDeck.receiveShadow = true;
+      islandGroup.add(topDeck);
+
+      if (isMarble) {
+        const trim = new THREE.Mesh(islandDeckGeo, goldTrimMat);
+        trim.scale.set(deckW + 0.2, 0.16, deckD + 0.2);
+        trim.position.y = -deckH * 0.5;
+        islandGroup.add(trim);
+      }
+
+      // Tempietto minimalista oppure colonne spezzate
+      if (idx % 3 === 0) {
+        const temple = new THREE.Group();
+        const tx = -deckW * 0.22;
+        const tz = -deckD * 0.22;
+        temple.position.set(tx, 0, tz);
+
+        const pH = 3.2;
+        const pOff = 1.35;
+        [
+          [-pOff, -pOff],
+          [pOff, -pOff],
+          [-pOff, pOff],
+          [pOff, pOff]
+        ].forEach(([px, pz]) => {
+          const col = new THREE.Mesh(columnGeo, marbleTopMat);
+          col.scale.set(1, pH, 1);
+          col.position.set(px, pH * 0.5, pz);
+          col.castShadow = true;
+          temple.add(col);
+        });
+
+        const roof = new THREE.Mesh(templeRoofGeo, goldTrimMat);
+        roof.scale.set(3.8, 1.5, 3.8);
+        roof.rotation.y = Math.PI / 4;
+        roof.position.y = pH + 0.75;
+        temple.add(roof);
+
+        islandGroup.add(temple);
+      } else {
+        // Colonne spezzate decorative ai margini
+        const colCount = 2 + (idx % 3);
+        for (let c = 0; c < colCount; c++) {
+          const ang = (c / colCount) * Math.PI * 2 + 0.4;
+          const cx = Math.cos(ang) * (deckW * 0.36);
+          const cz = Math.sin(ang) * (deckD * 0.36);
+          const ch = 1.4 + rng() * 2.2;
+
+          const col = new THREE.Mesh(columnGeo, marbleTopMat);
+          col.scale.set(1, ch, 1);
+          col.position.set(cx, ch * 0.5, cz);
+          col.castShadow = true;
+          islandGroup.add(col);
+
+          const basePlinth = new THREE.Mesh(capBlockGeo, marbleTopMat);
+          basePlinth.position.set(cx, 0.12, cz);
+          islandGroup.add(basePlinth);
+        }
+      }
+
+      // Easter Egg sull'isola sospesa più lontana: Altare Solare del Firmamento
+      if (slot === farthestSlot) {
+        const altar = new THREE.Group();
+        const dais = new THREE.Mesh(islandDeckGeo, marbleTopMat);
+        dais.scale.set(2.4, 0.45, 2.4);
+        dais.position.y = 0.225;
+        altar.add(dais);
+
+        const sunCrystal = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.95, 0),
+          new THREE.MeshStandardMaterial({
+            color: 0xfff3b0,
+            emissive: 0xffb703,
+            emissiveIntensity: 1.8,
+            flatShading: true
+          })
+        );
+        sunCrystal.position.y = 1.95;
+        altar.add(sunCrystal);
+
+        islandGroup.add(altar);
+        this.decorations.push({ mesh: sunCrystal, baseY: 1.95, phase: 0, amp: 0.3 });
+      }
+
+      this.group.add(islandGroup);
+
+      this._registerWalkableSolid({
+        x: slot.x,
+        topY,
+        z: slot.z,
+        w: deckW,
+        h: deckH + 1.0,
+        d: deckD,
+        surface: 'normal',
+        mesh: topDeck
+      });
+
+      if (topY < lowestWalkableY) lowestWalkableY = topY;
+    });
+
+    // Nuvole a blocchi nell'anello celeste [52..90]
+    const cloudSlots = this._generatePerimeterSlots(bounds, 24, 52, 90, rng);
+    cloudSlots.forEach((slot, idx) => {
+      const cy = baseRefY - 4 + (rng() * 18 - 6);
+      const cloudGroup = new THREE.Group();
+      cloudGroup.position.set(slot.x, cy, slot.z);
+
+      const puffs = 3 + (idx % 3);
+      for (let p = 0; p < puffs; p++) {
+        const block = new THREE.Mesh(islandDeckGeo, cloudMat);
+        block.scale.set(4.2 + p * 1.1, 1.4 + (p % 2) * 0.55, 3.2);
+        block.position.set((p - 1.5) * 2.2, (p % 2) * 0.45, (p % 2) * 0.7);
+        cloudGroup.add(block);
+      }
+
+      this.group.add(cloudGroup);
+      this.decorations.push({
+        mesh: cloudGroup,
+        baseY: cy,
+        phase: idx * 0.7,
+        amp: 0.45,
+        driftX: 0.35,
+        minWrapX: bounds.centerX - 110,
+        maxWrapX: bounds.centerX + 110
+      });
+    });
+
+    return lowestWalkableY;
   }
 
   // ===========================================================================
@@ -1442,6 +2595,367 @@ export class LevelManager {
     });
   }
 
+  _addUpdraft(ud, idx = 0, isBossTemp = false) {
+    const baseRingMat = new THREE.MeshStandardMaterial({
+      color: 0xffdf73,
+      emissive: 0xffb703,
+      emissiveIntensity: 1.5,
+      roughness: 0.25
+    });
+
+    const [x, baseY, z] = ud.pos;
+    const radius = ud.radius ?? 2.5;
+    const height = ud.height ?? 14;
+    const force = ud.force ?? 56;
+    const maxSpeed = ud.maxSpeed ?? 15.0;
+
+    const udGroup = new THREE.Group();
+    udGroup.position.set(x, baseY, z);
+
+    const baseRing = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 0.88, 0.08, 8, 28),
+      baseRingMat
+    );
+    baseRing.rotation.x = Math.PI / 2;
+    baseRing.position.y = 0.08;
+    udGroup.add(baseRing);
+
+    const colMat = new THREE.MeshBasicMaterial({
+      color: 0xffe89e,
+      transparent: true,
+      opacity: 0.11,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const column = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.92, radius * 0.82, height, 20, 1, true),
+      colMat
+    );
+    column.position.y = height * 0.5;
+    udGroup.add(column);
+
+    const windRings = [];
+    for (let r = 0; r < 4; r++) {
+      const rMat = new THREE.MeshBasicMaterial({
+        color: r % 2 === 0 ? 0xfff3b0 : 0x72efdd,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false
+      });
+      const wRing = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.78, 0.045, 6, 24), rMat);
+      wRing.rotation.x = Math.PI / 2;
+      udGroup.add(wRing);
+      windRings.push({ mesh: wRing, mat: rMat, offset: r / 4 });
+    }
+
+    this.group.add(udGroup);
+
+    this.updrafts.push({
+      mesh: udGroup,
+      basePos: new THREE.Vector3(x, baseY, z),
+      pos: new THREE.Vector3(x, baseY, z),
+      move: ud.move || null,
+      radius,
+      height,
+      force,
+      maxSpeed,
+      windRings,
+      particleAcc: idx * 0.07,
+      isBossTemp
+    });
+  }
+
+  _addSolarRing(sr, idx = 0, isBossTemp = false) {
+    const goldRingMat = new THREE.MeshStandardMaterial({
+      color: 0xffd166,
+      emissive: 0xff9f1c,
+      emissiveIntensity: 1.5,
+      metalness: 0.75,
+      roughness: 0.2
+    });
+    const coreRingMat = new THREE.MeshStandardMaterial({
+      color: 0x72efdd,
+      emissive: 0x38e8ff,
+      emissiveIntensity: 1.9,
+      roughness: 0.15
+    });
+
+    const [x, y, z] = sr.pos;
+    const dirArr = sr.dir ?? [0, 0.25, -1];
+    const dir = new THREE.Vector3(...dirArr).normalize();
+    const radius = sr.radius ?? 2.25;
+    const rawSpeed = sr.speed ?? 27.5;
+    const speed = sr.exactSpeed ? rawSpeed : rawSpeed * 0.68;
+    const dashMultiplier = sr.dashMultiplier ?? 1.22;
+
+    const ringGroup = new THREE.Group();
+    ringGroup.position.set(x, y, z);
+    ringGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+
+    const outerTorus = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.15, 12, 32), goldRingMat);
+    ringGroup.add(outerTorus);
+
+    const innerTorus = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.78, 0.07, 10, 28), coreRingMat);
+    ringGroup.add(innerTorus);
+
+    const portalDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(radius * 0.74, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xffea9f,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    ringGroup.add(portalDisc);
+
+    this.group.add(ringGroup);
+
+    this.solarRings.push({
+      mesh: ringGroup,
+      outerTorus,
+      innerTorus,
+      pos: new THREE.Vector3(x, y, z),
+      dir,
+      radius,
+      speed,
+      dashMultiplier,
+      cooldown: 0,
+      pulseAnim: 0,
+      phase: idx * 0.9,
+      isBossTemp
+    });
+  }
+
+  _addDawnBell(db, isBossTemp = false) {
+    const archMat = new THREE.MeshStandardMaterial({ color: 0xf8f9fa, roughness: 0.45, metalness: 0.25 });
+    const bellGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xffd166,
+      emissive: 0xe09f3e,
+      emissiveIntensity: 0.75,
+      metalness: 0.85,
+      roughness: 0.18
+    });
+
+    const [bx, by, bz] = db.pos;
+    const duration = db.duration ?? 6.5;
+
+    const bellFrame = new THREE.Group();
+    bellFrame.position.set(bx, by, bz);
+
+    const topBeam = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.28, 0.42), archMat);
+    topBeam.position.y = 1.15;
+    bellFrame.add(topBeam);
+
+    const sidePillarL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.5, 0.36), archMat);
+    sidePillarL.position.set(-1.05, 0.45, 0);
+    bellFrame.add(sidePillarL);
+
+    const sidePillarR = sidePillarL.clone();
+    sidePillarR.position.x = 1.05;
+    bellFrame.add(sidePillarR);
+
+    const bellPivot = new THREE.Group();
+    bellPivot.position.y = 0.95;
+
+    const bellBody = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.82, 1.15, 18, 1, true), bellGoldMat);
+    bellBody.position.y = -0.62;
+    bellPivot.add(bellBody);
+
+    const clapper = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 10, 10),
+      new THREE.MeshBasicMaterial({ color: 0x72efdd })
+    );
+    clapper.position.y = -1.25;
+    bellPivot.add(clapper);
+    bellFrame.add(bellPivot);
+
+    const targetHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(1.18, 0.05, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0x72efdd, transparent: true, opacity: 0.55 })
+    );
+    targetHalo.position.y = 0.15;
+    bellFrame.add(targetHalo);
+    this.group.add(bellFrame);
+
+    let pedestal = null;
+    if (db.pedestalPos) {
+      const [px, py, pz] = db.pedestalPos;
+      const pedGroup = new THREE.Group();
+      pedGroup.position.set(px, py, pz);
+
+      const pedBase = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.34, 8), archMat);
+      pedBase.position.y = 0.17;
+      pedGroup.add(pedBase);
+
+      const runeCore = new THREE.Mesh(
+        new THREE.TorusGeometry(0.68, 0.08, 8, 24),
+        new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0xff9f1c, emissiveIntensity: 1.3 })
+      );
+      runeCore.rotation.x = Math.PI / 2;
+      runeCore.position.y = 0.38;
+      pedGroup.add(runeCore);
+
+      this.group.add(pedGroup);
+      pedestal = { mesh: pedGroup, pos: new THREE.Vector3(px, py, pz), runeCore };
+    }
+
+    const steps = (db.steps ?? []).map((st, sIdx) => {
+      const [sw, sh, sd] = st.size ?? [3.2, 0.5, 3.0];
+      const [sx, sTopY, sz] = st.pos;
+      const sCenterY = sTopY - sh / 2;
+
+      const stepGroup = new THREE.Group();
+      stepGroup.position.set(sx, sCenterY, sz);
+
+      const stepMat = new THREE.MeshStandardMaterial({
+        color: 0xfff8d6,
+        emissive: 0x72efdd,
+        emissiveIntensity: 0.9,
+        transparent: true,
+        opacity: 0.12,
+        roughness: 0.15
+      });
+      const edgeMat = new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.38 });
+
+      stepGroup.add(new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sd), stepMat));
+      stepGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(sw, sh, sd)), edgeMat));
+      this.group.add(stepGroup);
+
+      const solidObj = {
+        mesh: stepGroup,
+        basePos: new THREE.Vector3(sx, sCenterY, sz),
+        size: new THREE.Vector3(sw, sh, sd),
+        move: st.move || null,
+        surface: this.activeMutator === 'ice' ? 'ice' : 'normal',
+        disabled: true,
+        isBossTemp,
+        delta: new THREE.Vector3(),
+        box: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
+      };
+      this._updateSolidBox(solidObj);
+      this.solids.push(solidObj);
+
+      return { solid: solidObj, stepMat, edgeMat, delay: sIdx * 0.08, materialized: false };
+    });
+
+    this.dawnBells.push({
+      mesh: bellFrame,
+      pos: new THREE.Vector3(bx, by, bz),
+      bellPivot,
+      targetHalo,
+      pedestal,
+      steps,
+      duration,
+      activeTimer: 0,
+      ringAnim: 0,
+      cooldown: 0,
+      isBossTemp
+    });
+  }
+
+  _addBossSkySeal(sealCfg) {
+    const [x, y, z] = sealCfg.pos;
+    const radius = sealCfg.radius ?? 2.0;
+    const sealGroup = new THREE.Group();
+    sealGroup.position.set(x, y, z);
+
+    const outerHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 0.72, 0.08, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffd166 })
+    );
+    sealGroup.add(outerHalo);
+
+    const coreCrystal = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.62, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0x38e8ff,
+        emissive: 0xffb703,
+        emissiveIntensity: 1.9,
+        roughness: 0.12
+      })
+    );
+    sealGroup.add(coreCrystal);
+
+    this.group.add(sealGroup);
+    this.bossSkySeals.push({
+      mesh: sealGroup,
+      outerHalo,
+      coreCrystal,
+      pos: new THREE.Vector3(x, y, z),
+      radius,
+      broken: false
+    });
+  }
+
+  _spawnBossShockwave(origin, maxRadius = 26, speed = 10.5, color = 0xffd166) {
+    const ringMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.82, 1.0, 44),
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    ringMesh.rotation.x = -Math.PI / 2;
+    ringMesh.position.set(origin.x, origin.y + 0.16, origin.z);
+    this.group.add(ringMesh);
+
+    this.bossShockwaves.push({
+      mesh: ringMesh,
+      center: origin.clone(),
+      radius: 2.2,
+      maxRadius,
+      speed
+    });
+  }
+
+  _spawnBossMeteor(targetPos) {
+    const [tx, ty, tz] = targetPos;
+    const warnGroup = new THREE.Group();
+    warnGroup.position.set(tx, ty + 0.08, tz);
+
+    const outerRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.1, 2.4, 28),
+      new THREE.MeshBasicMaterial({ color: 0xff4e6a, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false })
+    );
+    outerRing.rotation.x = -Math.PI / 2;
+    warnGroup.add(outerRing);
+
+    const innerDisk = new THREE.Mesh(
+      new THREE.CircleGeometry(2.1, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffb703, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false })
+    );
+    innerDisk.rotation.x = -Math.PI / 2;
+    warnGroup.add(innerDisk);
+    this.group.add(warnGroup);
+
+    const meteorMesh = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.85, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xfff3b0,
+        emissive: 0xff6b00,
+        emissiveIntensity: 2.4
+      })
+    );
+    meteorMesh.position.set(tx, ty + 28, tz);
+    this.group.add(meteorMesh);
+
+    this.bossMeteors.push({
+      warnGroup,
+      innerDisk,
+      meteorMesh,
+      target: new THREE.Vector3(tx, ty, tz),
+      timer: 1.35
+    });
+  }
+
   _disposeObject3D(obj) {
     if (!obj) return;
     this.group.remove(obj);
@@ -1471,127 +2985,8 @@ export class LevelManager {
     return null;
   }
 
-  _computeBounds(cfg) {
-    let minX = -20, maxX = 20;
-    let minY = -6, maxY = 22;
-    let minZ = -140, maxZ = 15;
-
-    const points = [];
-    (cfg.platforms ?? []).forEach((p) => points.push(p.pos));
-    (cfg.lightBridges ?? []).forEach((b) => points.push(b.pos));
-    if (cfg.spawn) points.push(cfg.spawn);
-    if (cfg.portal) points.push(cfg.portal);
-
-    if (points.length > 0) {
-      minX = Infinity; maxX = -Infinity;
-      minY = Infinity; maxY = -Infinity;
-      minZ = Infinity; maxZ = -Infinity;
-
-      for (const [x, y, z] of points) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-        if (z < minZ) minZ = z;
-        if (z > maxZ) maxZ = z;
-      }
-
-      minX -= 22;
-      maxX += 22;
-      minY -= 8;
-      maxY += 18;
-      minZ -= 25;
-      maxZ += 18;
-    }
-
-    return { minX, maxX, minY, maxY, minZ, maxZ };
-  }
-
-  _buildScenery(cfg, stoneMat, trimMat) {
-    const bounds = this._computeBounds(cfg);
-    const spanZ = Math.max(60, bounds.maxZ - bounds.minZ);
-    const centerX = (bounds.minX + bounds.maxX) * 0.5;
-    const halfWidthX = Math.max(24, (bounds.maxX - bounds.minX) * 0.5 + 8);
-    const spanY = Math.max(20, bounds.maxY - bounds.minY);
-    const isDivine = Boolean(cfg.theme?.divine);
-
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: isDivine ? 0xfffdf5 : 0xffffff,
-      emissive: isDivine ? 0xffdf8e : 0x000000,
-      emissiveIntensity: isDivine ? 0.16 : 0,
-      roughness: 1,
-      transparent: true,
-      opacity: isDivine ? 0.72 : 0.55
-    });
-
-    const monolithCount = Math.min(48, Math.max(16, Math.round(spanZ / 8.5)));
-    const stepZ = spanZ / monolithCount;
-
-    for (let i = 0; i < monolithCount; i++) {
-      const side = i % 2 === 0 ? 1 : -1;
-      const dist = halfWidthX + (i % 4) * 10;
-      const z = bounds.maxZ - i * stepZ;
-      const y = bounds.minY + ((i * 7) % Math.round(spanY));
-      const h = 6 + (i % 5) * 3.5;
-      const w = 1.8 + (i % 3) * 1.1;
-
-      const monolith = new THREE.Group();
-      monolith.position.set(centerX + side * dist, y, z);
-
-      const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), stoneMat);
-      monolith.add(body);
-
-      const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.45, w + 0.2), trimMat);
-      band.position.y = h * 0.25;
-      monolith.add(band);
-
-      if (isDivine && i % 3 === 0) {
-        const halo = new THREE.Mesh(new THREE.TorusGeometry(w * 1.15, 0.08, 8, 24), trimMat);
-        halo.position.y = h * 0.55;
-        monolith.add(halo);
-      }
-
-      this.group.add(monolith);
-      this.decorations.push({ mesh: monolith, baseY: y, phase: i * 0.8, amp: 0.6 + (i % 3) * 0.3 });
-    }
-
-    const cloudCount = isDivine
-      ? Math.min(54, Math.max(20, Math.round(spanZ / 7.5)))
-      : Math.min(36, Math.max(12, Math.round(spanZ / 11)));
-    const cloudStepZ = spanZ / cloudCount;
-
-    for (let i = 0; i < cloudCount; i++) {
-      const cloud = new THREE.Group();
-      const cx = centerX + (((i * 37) % 120) - 60);
-      const cy = isDivine
-        ? bounds.minY + 2 + ((i * 11) % Math.max(14, Math.round(spanY)))
-        : bounds.maxY - 6 + ((i * 13) % 24);
-      const cz = bounds.maxZ - i * cloudStepZ;
-      cloud.position.set(cx, cy, cz);
-
-      const puffs = isDivine ? 4 + (i % 2) : 3 + (i % 2);
-      for (let p = 0; p < puffs; p++) {
-        const box = new THREE.Mesh(
-          new THREE.BoxGeometry(4.4 + p * 1.3, 1.5 + (p % 2) * 0.65, 3.4),
-          cloudMat
-        );
-        box.position.set((p - 1.5) * 2.5, (p % 2) * 0.5, (p % 2) * 0.8);
-        cloud.add(box);
-      }
-      this.group.add(cloud);
-      this.decorations.push({
-        mesh: cloud,
-        baseY: cy,
-        phase: i,
-        amp: 0.38,
-        driftX: 0.4,
-        minWrapX: centerX - 75,
-        maxWrapX: centerX + 75
-      });
-    }
-  }
-
   _updateSolidBox(p) {
+    if (!p.mesh) return;
     const halfX = p.size.x / 2;
     const halfY = p.size.y / 2;
     const halfZ = p.size.z / 2;
@@ -1945,6 +3340,12 @@ export class LevelManager {
     // 3f. Correnti Ascensionali
     for (let i = 0; i < this.updrafts.length; i++) {
       const ud = this.updrafts[i];
+      if (ud.move) {
+        const offset = Math.sin(this.time * ud.move.speed + (ud.move.phase || 0)) * ud.move.range;
+        ud.pos.copy(ud.basePos);
+        ud.pos[ud.move.axis] += offset;
+        if (ud.mesh) ud.mesh.position.copy(ud.pos);
+      }
       for (let r = 0; r < ud.windRings.length; r++) {
         const wr = ud.windRings[r];
         const frac = (this.time * 0.65 + wr.offset) % 1;
@@ -2347,7 +3748,7 @@ export class LevelManager {
       this.portal.vortex.scale.setScalar(pulse);
     }
 
-    // 7. Scenografia
+    // 7. Scenografia & Easter Egg
     for (let i = 0; i < this.decorations.length; i++) {
       const d = this.decorations[i];
       d.mesh.position.y = d.baseY + Math.sin(this.time * 0.7 + d.phase) * d.amp;
@@ -2473,6 +3874,16 @@ export class LevelManager {
       }
     }
 
+    // Controllo Onde d'Urto Solari del Boss
+    for (let i = 0; i < this.bossShockwaves.length; i++) {
+      const sw = this.bossShockwaves[i];
+      if (playerPos.y > sw.center.y + 1.15 || playerPos.y + playerHeight < sw.center.y) continue;
+      const horizDist = Math.hypot(px - sw.center.x, pz - sw.center.z);
+      if (Math.abs(horizDist - sw.radius) <= 0.45 + playerRadius * 0.6) {
+        return true;
+      }
+    }
+
     return false;
   }
 
@@ -2574,7 +3985,12 @@ export class LevelManager {
         statusEl.classList.add('vulnerable');
       } else if (b.activeParkour) {
         const secs = Math.ceil(b.parkourTimer);
-        statusEl.textContent = `NUCLEO ESPOSTO! Scala il percorso e colpisci la testa (${secs}s)`;
+        const totalSeals = this.bossSkySeals.length;
+        const brokenSeals = this.bossSkySeals.filter((s) => s.broken).length;
+        statusEl.textContent =
+          totalSeals > 0 && brokenSeals < totalSeals
+            ? `SIGILLI INFRANTI: ${brokenSeals}/${totalSeals} — Rompili in volo per esporre il Nucleo! (${secs}s)`
+            : `NUCLEO ESPOSTO! Colpisci la testa ORA (${secs}s)`;
         statusEl.classList.add('vulnerable');
       } else {
         statusEl.textContent = 'Corazza attiva — Sopravvivi agli attacchi!';
@@ -2601,7 +4017,6 @@ export class LevelManager {
     const root = new THREE.Group();
     root.position.set(bx, by, bz);
 
-    // Piedistallo monumentale
     const pedestal = new THREE.Mesh(
       new THREE.CylinderGeometry(3.8, 4.6, 2.4, 12),
       stoneMat
@@ -2619,7 +4034,6 @@ export class LevelManager {
     pedRing.position.y = 2.35;
     root.add(pedRing);
 
-    // Corpo del Colosso
     const bodyGroup = new THREE.Group();
     bodyGroup.position.y = 2.5;
     root.add(bodyGroup);
@@ -2642,7 +4056,6 @@ export class LevelManager {
       emissiveIntensity: 2.0
     });
 
-    // Torso monolitico
     const torso = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.6, 3.4), stoneMat);
     torso.position.y = 2.6;
     torso.castShadow = true;
@@ -2656,7 +4069,6 @@ export class LevelManager {
     chestOrb.position.set(0, 2.7, 1.9);
     bodyGroup.add(chestOrb);
 
-    // Spallacci fluttuanti
     const shoulderL = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.2, 2.2), goldMat);
     shoulderL.position.set(-3.3, 4.1, 0);
     shoulderL.castShadow = true;
@@ -2666,7 +4078,6 @@ export class LevelManager {
     shoulderR.position.x = 3.3;
     bodyGroup.add(shoulderR);
 
-    // Testa & Corona
     const headGroup = new THREE.Group();
     headGroup.position.set(0, 5.9, 0);
     bodyGroup.add(headGroup);
@@ -2679,7 +4090,6 @@ export class LevelManager {
     visor.position.set(0, 0.1, 1.24);
     headGroup.add(visor);
 
-    // NUCLEO CRANICO (Punto debole sulla testa)
     const coreMat = new THREE.MeshStandardMaterial({
       color: 0x64748b,
       emissive: 0x1e293b,
@@ -2715,9 +4125,21 @@ export class LevelManager {
     targetBeacon.visible = false;
     headGroup.add(targetBeacon);
 
+    const headShield = new THREE.Mesh(
+      new THREE.SphereGeometry(2.25, 20, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd166,
+        transparent: true,
+        opacity: 0.26,
+        wireframe: true
+      })
+    );
+    headShield.position.set(0, 1.65, 0);
+    headShield.visible = false;
+    headGroup.add(headShield);
+
     this.group.add(root);
 
-    // Fasci Rotanti del Boss (2 slot, attivati in base alla fase)
     const beamLen = cfg.beamLength ?? 16.5;
     const beamY = cfg.beamY ?? 1.65;
     const beams = [];
@@ -2776,6 +4198,7 @@ export class LevelManager {
       crownRingB,
       targetBeacon,
       beams,
+      beamCount: cfg.beamCount ?? 0,
       beamDir: 1,
       beamReverseTimer: 0,
       attackCycleDuration: cfg.attackCycleDuration ?? 5.5,
@@ -2786,7 +4209,13 @@ export class LevelManager {
       hitCooldown: 0,
       parkours: cfg.parkours ?? [],
       parkourIndex: 0,
-      activeParkour: null
+      activeParkour: null,
+      headShield,
+      shockwaveCooldown: cfg.shockwaveCooldown ?? 0,
+      shockwaveTimer: 2.4,
+      meteorCooldown: cfg.meteorCooldown ?? 0,
+      meteorTimer: 1.8,
+      sealBonusTime: cfg.sealBonusTime ?? 3.5
     };
 
     this._updateBossHud();
@@ -2884,14 +4313,12 @@ export class LevelManager {
       }
     });
 
-    // Jump Pad temporanei del mini-parkour
     const padBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e2638, roughness: 0.4, metalness: 0.6 });
     const padGlowMat = new THREE.MeshStandardMaterial({
       color: 0x38ff9c,
       emissive: 0x10cc70,
       emissiveIntensity: 1.6,
-      roughness: 0.2
-    });
+      roughness: 0.2 });
 
     (template.jumpPads ?? []).forEach((jp) => {
       const [x, topY, z] = jp.pos;
@@ -2993,6 +4420,11 @@ export class LevelManager {
       }
     });
 
+    (template.updrafts ?? []).forEach((ud, idx) => this._addUpdraft(ud, idx, true));
+    (template.solarRings ?? []).forEach((sr, idx) => this._addSolarRing(sr, idx, true));
+    (template.dawnBells ?? []).forEach((db) => this._addDawnBell(db, true));
+    (template.skySeals ?? []).forEach((sl) => this._addBossSkySeal(sl));
+
     b.activeParkour = {
       name: template.name,
       group: pkGroup,
@@ -3048,6 +4480,30 @@ export class LevelManager {
         this._disposeObject3D(this.craters[i].streamGroup);
       }
     }
+
+    for (let i = 0; i < this.updrafts.length; i++) {
+      if (this.updrafts[i].isBossTemp) this._disposeObject3D(this.updrafts[i].mesh);
+    }
+    this.updrafts = this.updrafts.filter((ud) => !ud.isBossTemp);
+
+    for (let i = 0; i < this.solarRings.length; i++) {
+      if (this.solarRings[i].isBossTemp) this._disposeObject3D(this.solarRings[i].mesh);
+    }
+    this.solarRings = this.solarRings.filter((sr) => !sr.isBossTemp);
+
+    for (let i = 0; i < this.dawnBells.length; i++) {
+      if (this.dawnBells[i].isBossTemp) {
+        this._disposeObject3D(this.dawnBells[i].mesh);
+        if (this.dawnBells[i].pedestal) this._disposeObject3D(this.dawnBells[i].pedestal.mesh);
+      }
+    }
+    this.dawnBells = this.dawnBells.filter((db) => !db.isBossTemp);
+
+    for (let i = 0; i < this.bossSkySeals.length; i++) {
+      this._disposeObject3D(this.bossSkySeals[i].mesh);
+    }
+    this.bossSkySeals = [];
+
     this.craters = this.craters.filter((cr) => !cr.isBossTemp);
 
     this.jumpPads = this.jumpPads.filter((jp) => !jp.isBossTemp);
@@ -3237,7 +4693,7 @@ export class LevelManager {
     }
 
     const beamSpeeds = [0.85, 1.12, 1.42];
-    const activeBeamCount = b.phase === 1 ? 1 : 2;
+    const activeBeamCount = Math.min(b.beams.length, b.beamCount);
     const spd = beamSpeeds[Math.min(2, b.phase - 1)];
 
     if (b.phase === 3) {
@@ -3298,6 +4754,97 @@ export class LevelManager {
         this._spawnBossParkour(particles, audio);
       }
     }
+
+    // Aggiornamento Sigilli Solari in volo & Scudo cranico
+    const remainingSeals = this.bossSkySeals.filter((s) => !s.broken);
+    if (b.headShield) {
+      b.headShield.visible = Boolean(b.activeParkour) && remainingSeals.length > 0;
+      b.headShield.rotation.y += dt * 1.4;
+    }
+
+    for (let i = 0; i < this.bossSkySeals.length; i++) {
+      const sl = this.bossSkySeals[i];
+      if (sl.broken) continue;
+      sl.outerHalo.rotation.z += dt * 2.5;
+      sl.coreCrystal.rotation.y -= dt * 3.2;
+
+      if (player) {
+        const pCenter = new THREE.Vector3(player.pos.x, player.pos.y + 0.75, player.pos.z);
+        if (pCenter.distanceTo(sl.pos) <= sl.radius + 0.45) {
+          sl.broken = true;
+          sl.mesh.visible = false;
+          b.parkourTimer += b.sealBonusTime;
+          player.canDoubleJump = true;
+          player.dashCooldown = 0;
+          audio?.playTone?.({ type: 'triangle', freq: 660, endFreq: 1320, duration: 0.24, volume: 0.14 });
+          if (particles) {
+            particles.spawnRing(sl.pos, 0xffd166, 0.5, 3.6, 0.45);
+            particles.spawnBurst(sl.pos, 0x38e8ff, 18, 7.5, 0.5, 4);
+          }
+          const left = this.bossSkySeals.filter((s) => !s.broken).length;
+          this._showBossToast(
+            left > 0
+              ? `SIGILLO INFRANTO (+${b.sealBonusTime}s)! Ne restano ${left}!`
+              : `BARRIERA DEL BOSS DISTRUTTA! Colpisci il Nucleo!`
+          );
+          this._updateBossHud();
+        }
+      }
+    }
+
+    // Onde d'Urto Solari espansive
+    if (b.shockwaveCooldown > 0) {
+      b.shockwaveTimer -= dt;
+      if (b.shockwaveTimer <= 0) {
+        b.shockwaveTimer = Math.max(3.2, b.shockwaveCooldown - (b.phase - 1) * 0.75);
+        this._spawnBossShockwave(new THREE.Vector3(b.pos.x, 0.05, b.pos.z), 28, 9.5 + b.phase * 1.1);
+        audio?.playTone?.({ type: 'sawtooth', freq: 140, endFreq: 65, duration: 0.35, volume: 0.12 });
+      }
+    }
+
+    for (let i = this.bossShockwaves.length - 1; i >= 0; i--) {
+      const sw = this.bossShockwaves[i];
+      sw.radius += sw.speed * dt;
+      sw.mesh.scale.setScalar(sw.radius);
+      sw.mesh.material.opacity = Math.max(0, 0.85 * (1 - sw.radius / sw.maxRadius));
+      if (sw.radius >= sw.maxRadius) {
+        this._disposeObject3D(sw.mesh);
+        this.bossShockwaves.splice(i, 1);
+      }
+    }
+
+    // Pioggia di Meteore Solari (Fasi 2 e 3)
+    if (b.meteorCooldown > 0 && b.phase >= 2) {
+      b.meteorTimer -= dt;
+      if (b.meteorTimer <= 0) {
+        b.meteorTimer = Math.max(2.1, b.meteorCooldown - (b.phase - 2) * 0.8);
+        const spots = b.arenaSpots || [[0, 0, 14]];
+        const pick = player && player.grounded && player.pos.y < 4.5
+          ? [player.pos.x, Math.max(0, player.pos.y), player.pos.z]
+          : spots[Math.floor(Math.random() * spots.length)];
+        this._spawnBossMeteor(pick);
+      }
+    }
+
+    for (let i = this.bossMeteors.length - 1; i >= 0; i--) {
+      const mt = this.bossMeteors[i];
+      mt.timer -= dt;
+      const prog = Math.max(0, Math.min(1, 1 - mt.timer / 1.35));
+      mt.meteorMesh.position.y = mt.target.y + (1 - prog) * 28;
+      mt.meteorMesh.rotation.x += dt * 7;
+      mt.meteorMesh.rotation.z += dt * 5;
+      mt.innerDisk.scale.setScalar(0.2 + prog * 0.8);
+
+      if (mt.timer <= 0) {
+        if (particles) {
+          particles.spawnBurst(mt.target, 0xffb703, 20, 8.5, 0.5, 6);
+        }
+        this._spawnBossShockwave(mt.target, 5.2, 11.5, 0xff4e6a);
+        this._disposeObject3D(mt.warnGroup);
+        this._disposeObject3D(mt.meteorMesh);
+        this.bossMeteors.splice(i, 1);
+      }
+    }
   }
 
   _checkBossInteractions(player, particles, audio, callbacks) {
@@ -3323,6 +4870,15 @@ export class LevelManager {
       player.justPounded ||
       player.dashTimer > 0 ||
       player.pos.y >= b.headWorldPos.y - 1.35;
+
+    const unbrokenSeals = this.bossSkySeals.filter((s) => !s.broken).length;
+    if (distToHead <= b.headHitRadius + 0.4 && unbrokenSeals > 0) {
+      const bounce = new THREE.Vector3(player.pos.x - b.pos.x, 0, player.pos.z - b.pos.z).normalize();
+      player.vel.set(bounce.x * 13, 9.5, bounce.z * 13);
+      player.canDoubleJump = true;
+      this._showBossToast(`SCUDO ATTIVO! Infrangi i ${unbrokenSeals} Sigilli Solari in cielo!`);
+      return;
+    }
 
     if (distToHead <= b.headHitRadius && isAttacking) {
       b.hp = Math.max(0, b.hp - 1);
@@ -3357,6 +4913,16 @@ export class LevelManager {
           bm.active = false;
           bm.pivot.visible = false;
         });
+        for (let i = 0; i < this.bossShockwaves.length; i++) {
+          this._disposeObject3D(this.bossShockwaves[i].mesh);
+        }
+        this.bossShockwaves = [];
+        for (let i = 0; i < this.bossMeteors.length; i++) {
+          this._disposeObject3D(this.bossMeteors[i].warnGroup);
+          this._disposeObject3D(this.bossMeteors[i].meteorMesh);
+        }
+        this.bossMeteors = [];
+
         audio?.playBossDefeat?.();
         this._showBossToast(b.defeatToast || `${b.name.toUpperCase()} SCONFITTO!`);
       } else {
@@ -3410,6 +4976,9 @@ export class LevelManager {
     this.decorations = [];
     this.portal = null;
     this.bossState = null;
+    this.bossSkySeals = [];
+    this.bossShockwaves = [];
+    this.bossMeteors = [];
     if (this.bossHudEl) {
       this.bossHudEl.classList.remove('active');
     }
